@@ -69,6 +69,7 @@ from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Bool, Float64MultiArray
 from assist_node import AssistNode
 from policy_node import IMAGE_TOPIC, PolicyNode
+from joint_transport import joint_qos
 
 HOME = [0.0, -0.6283, 0.0, -2.5133, 0.0, 1.8850, 0.0]
 JPEG = cv2.imencode('.jpg', np.zeros((72, 128, 3), np.uint8))[1].tobytes()
@@ -80,7 +81,7 @@ policy = PolicyNode(config, lambda grey, state: np.zeros(3), policy_log)
 world = rclpy.create_node('fake_world')
 received = []
 world.create_subscription(Float64MultiArray, '/teleassist/joint_command',
-                          lambda msg: received.append(list(msg.data)), 1)
+                          lambda msg: received.append(list(msg.data)), joint_qos('best_effort'))
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 latest = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
 gello = world.create_publisher(Float64MultiArray, '/gello/joint_command', latest)
@@ -102,6 +103,7 @@ def send(seconds, on, with_image):
         for node in (world, assist, policy):
             for _ in range(8):
                 rclpy.spin_once(node, timeout_sec=0.001)
+    assert received, 'No commands received from /teleassist/joint_command; check discovery and QoS'
     return np.array(received)
 
 human = np.array(HOME + [0.5])

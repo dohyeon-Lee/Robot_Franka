@@ -4,9 +4,9 @@ control_hz: 15.0          # residual 적용·기록 주기. Franka 노드의 con
 
 residual:
   max_step_mm: 5.0        # 한 step에 움직일 수 있는 최대 거리
-  max_offset_mm: 30.0     # GELLO 자세에서 벗어날 수 있는 누적 거리 상한. 자주 닿으면 50까지
+  max_offset_mm: 50.0     # GELLO 자세에서 벗어날 수 있는 누적 거리 상한. 자주 닿으면 50까지
 
 policy:                   # ./run.sh policy 에서만 사용
-  noise_mm: 0.0           # 탐색 노이즈로 흔드는 거리(축마다 표준편차). 0이면 끔, 첫 시도는 5
+  noise_mm: 5.0           # 탐색 노이즈로 흔드는 거리(축마다 표준편차). 0이면 끔, 첫 시도는 5
 
 session_root: ../datasets/teleassist   # 실행할 때마다 날짜 폴더 생성
