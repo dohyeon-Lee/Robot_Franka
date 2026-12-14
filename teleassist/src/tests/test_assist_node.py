@@ -64,6 +64,31 @@ assert kinds == set(['command', 'state', 'step']), kinds
 
 class AssistNodeTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("rclpy"), "ROS 2 is not installed here")
+    def test_residual_does_not_carry_across_following_changes(self):
+        import numpy as np
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from assist_node import AssistNode
+        from std_msgs.msg import Bool, Float64MultiArray
+
+        node = SimpleNamespace(following=False, residual=np.zeros(3),
+                               offset=Mock(), previous_gello=None)
+        request = Float64MultiArray(data=[0.003, 0.0, 0.0])
+        AssistNode.on_residual(node, request)
+        np.testing.assert_array_equal(node.residual, np.zeros(3))
+        AssistNode.on_following(node, Bool(data=True))
+        np.testing.assert_array_equal(node.residual, np.zeros(3))
+        AssistNode.on_residual(node, request)
+        np.testing.assert_array_equal(node.residual, request.data)
+        AssistNode.on_following(node, Bool(data=False))
+        np.testing.assert_array_equal(node.residual, np.zeros(3))
+        node.offset.reset.assert_called_once()
+        # Clear even a queued request when a new following session begins.
+        node.residual = np.array(request.data)
+        AssistNode.on_following(node, Bool(data=True))
+        np.testing.assert_array_equal(node.residual, np.zeros(3))
+
+    @unittest.skipUnless(importlib.util.find_spec("rclpy"), "ROS 2 is not installed here")
     def test_pass_through_residual_hold_and_reset(self):
         env = dict(os.environ, ROS_DOMAIN_ID="188", ROS_LOCALHOST_ONLY="1")
         with tempfile.TemporaryDirectory() as folder:

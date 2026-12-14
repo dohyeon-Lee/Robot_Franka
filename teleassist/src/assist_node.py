@@ -67,6 +67,8 @@ class AssistNode(Node):
         self.log("command", human=gello, command=command)
 
     def on_residual(self, msg):
+        if not self.following:
+            return
         residual = np.array(msg.data)
         if residual.shape == (3,) and np.isfinite(residual).all():
             self.residual = residual
@@ -85,6 +87,10 @@ class AssistNode(Node):
         self.log("applied", action=np.array(msg.data))
 
     def on_following(self, msg):
+        # A request belongs only to the active following session. Otherwise an
+        # OFF-time request can survive until the first timer tick after ON.
+        if msg.data != self.following:
+            self.residual = np.zeros(3)
         self.following = msg.data
         if not self.following:
             self.offset.reset()
