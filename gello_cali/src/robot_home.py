@@ -109,7 +109,8 @@ class RobotHome:
             self.robot.home()
             report = wait_settled(self.robot, target, cfg)
             report['nuc_endpoint'] = cfg['nuc_endpoint']
-            print('Franka HOME 도착/정지 확인 완료. 이제 GELLO를 같은 자세로 맞춥니다.', flush=True)
+            print(self.settings.get('home_ready_message',
+                  'Franka HOME 도착/정지 확인 완료. 이제 GELLO를 같은 자세로 맞춥니다.'), flush=True)
             return report
         except BaseException:
             self.__exit__(*sys.exc_info())

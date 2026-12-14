@@ -107,7 +107,7 @@ class RobotConnection:
 
 
 class ZedViews:
-    def __init__(self, config):
+    def __init__(self, config, camera_keys=None):
         import pyzed.sl as sl
         from .main import configured_serials
         self.sl = sl
@@ -115,7 +115,8 @@ class ZedViews:
         self.info = {}
         serials = configured_serials()
         try:
-            for key in (config['wrist_camera'], config['external_camera']):
+            keys = camera_keys if camera_keys is not None else (config['wrist_camera'], config['external_camera'])
+            for key in dict.fromkeys(keys):
                 camera = sl.Camera()
                 self.cameras[key] = (camera, sl.Mat())
                 resolution = getattr(sl.RESOLUTION, config['runtime']['camera_resolution'])
