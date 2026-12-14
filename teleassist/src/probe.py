@@ -1,0 +1,85 @@
+"""Sends known residual steps while GELLO is held still, to see how far the robot really moves.
+
+Starts when following turns on and stops for good when it turns off.
+"""
+import argparse
+from pathlib import Path
+import time
+
+import numpy as np
+
+STILL_S = 10.0                # Hand tremor is measured before the first move
+STEP_SIZES_MM = (1, 3, 5)
+STEP_COUNTS = (1, 5)          # A single step, then several in a row
+STEP_INTERVAL_S = 2 / 15      # Every second control step, so that none is overwritten
+SETTLE_S = 1.5
+
+
+def schedule():
+    """[(seconds after following starts, dx in metres)]: forward, left and up, and back each time."""
+    steps, t = [], STILL_S
+    for size in STEP_SIZES_MM:
+        for count in STEP_COUNTS:
+            for axis in np.eye(3):
+                for direction in (axis, -axis):
+                    for _ in range(count):
+                        steps.append((t, direction * size / 1000))
+                        t += STEP_INTERVAL_S
+                    t += SETTLE_S
+    return steps
+
+
+def main():
+    import rclpy
+    from rclpy.executors import ExternalShutdownException
+    from std_msgs.msg import Bool, Float64MultiArray
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--session", type=Path, required=True)
+    notice_path = parser.parse_args().session / "notice.txt"
+    steps = schedule()
+    total = steps[-1][0] + SETTLE_S
+    started = None
+    finished = False
+
+    rclpy.init(args=[])
+    node = rclpy.create_node("teleassist_probe")
+    publisher = node.create_publisher(Float64MultiArray, "/teleassist/residual", 1)
+
+    def show(text):
+        notice_path.write_text(text)
+
+    def on_following(msg):
+        nonlocal started, finished
+        if msg.data and started is None and not finished:
+            started = time.monotonic()
+            show(f"GELLO를 움직이지 말고 {total:.0f}초 동안 들고 있으세요. {STILL_S:.0f}초 뒤 로봇이 조금씩 움직입니다.")
+        elif not msg.data and started is not None and not finished:
+            finished = True
+            show("측정이 중간에 멈췄습니다. 종료한 뒤 다시 실행하세요.")
+
+    def send_due_step():
+        nonlocal finished
+        if started is None or finished:
+            return
+        elapsed = time.monotonic() - started
+        if steps and elapsed >= steps[0][0]:
+            publisher.publish(Float64MultiArray(data=steps.pop(0)[1].tolist()))
+        elif elapsed >= total:
+            finished = True
+            show("측정 완료. record 버튼으로 멈춘 뒤 종료하세요.")
+
+    show("측정 준비. 주변을 비우고, GELLO를 맞춘 뒤 record를 누르세요.")
+    node.create_subscription(Bool, "/droid_ros/action_enabled", on_following, 10)
+    node.create_timer(0.01, send_due_step)
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == "__main__":
+    main()

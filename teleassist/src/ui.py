@@ -91,6 +91,8 @@ class Window:
         self.title.pack(anchor="w")
         self.guide = ttk.Label(body)
         self.guide.pack(anchor="w", pady=(4, 0))
+        self.notice = ttk.Label(body, foreground="#1971c2", font=(FONT, 14, "bold"))
+        self.notice.pack(anchor="w", pady=(4, 0))
         self.error = ttk.Label(body, foreground=BAD[1], wraplength=1200)
         self.error.pack(anchor="w", pady=(4, 12))
 
@@ -154,6 +156,8 @@ class Window:
         title, guide = GUIDE[self.phase]
         self.title.configure(text=title, foreground=GOOD[1] if self.phase == "following" else TEXT)
         self.guide.configure(text=guide)
+        notice = self.session / "notice.txt"
+        self.notice.configure(text=notice.read_text() if notice.is_file() else "")
         self.error.configure(text=launcher.get("error") or flow.get("error", ""))
         if self.phase == "preparing":
             self.exit_button.configure(state="disabled")

@@ -1,5 +1,6 @@
 """Summarises one session: GELLO rate, hand tremor, robot delay and tracking error."""
 from collections import defaultdict
+import gzip
 import json
 
 import numpy as np
@@ -10,6 +11,8 @@ from paths import ROOT
 
 REPORTS = ROOT / "reports"
 STILL_WINDOW_S = 5.0
+MOVE_GAP_S = 0.5           # Probe steps further apart than this are separate moves
+MAX_HAND_MOTION_MM = 2.0
 MAX_COMMAND_GAP_S = 0.3    # A longer gap means following was turned off
 
 
@@ -59,15 +62,73 @@ def tracking(applied, state):
     return {"delay_ms": delays[best] * 1000, "error_rad": errors[best].mean(axis=0)}
 
 
-def ee_model_mismatch_mm(state):
-    """The NUC end effector must stay fixed relative to our flange; returns its spread."""
+def flange_poses(joints):
     arm = FrankaArm()
-    offsets = []
-    for joints, pose in zip(state["joints"], state["ee_pose"]):
-        _, flange = arm.joint_frames(joints[:7])
-        offsets.append(flange[:3, :3].T @ (pose[:3] - flange[:3, 3]))
-    offsets = np.array(offsets)
+    return np.array([arm.joint_frames(q[:7])[1] for q in joints])
+
+
+def ee_offsets(state):
+    """End effector position in the flange frame; constant when our model matches the NUC."""
+    flanges = flange_poses(state["joints"])
+    return np.einsum("nji,nj->ni", flanges[:, :3, :3], state["ee_pose"][:, :3] - flanges[:, :3, 3])
+
+
+def ee_model_mismatch_mm(state):
+    offsets = ee_offsets(state)
     return np.linalg.norm(offsets - np.median(offsets, axis=0), axis=1).max() * 1000
+
+
+def probe_moves(signals):
+    """One row per probe move: requested size, step count, applied, measured and human motion (mm)."""
+    step, state, command = signals["step"], signals["state"], signals["command"]
+    ee_offset = np.median(ee_offsets(state), axis=0)
+    human = flange_poses(command["human"])
+    human_position = human[:, :3, :3] @ ee_offset + human[:, :3, 3]
+
+    sent = np.flatnonzero(np.any(step["residual_requested"] != 0, axis=1))
+    groups = np.split(sent, np.flatnonzero(np.diff(step["t"][sent]) > MOVE_GAP_S) + 1)
+    moves = []
+    for group in groups:
+        start, end = step["t"][group[0]], step["t"][group[-1]]
+        before, after = (start - 0.5, start - 0.1), (end + 0.9, end + 1.4)
+
+        def displacement(times, positions):
+            return mean_between(times, positions, *after) - mean_between(times, positions, *before)
+
+        applied = step["residual"][group].sum(axis=0)
+        robot = displacement(state["t"], state["ee_pose"][:, :3])
+        hand = displacement(command["t"], human_position)
+        direction = applied / np.linalg.norm(applied)
+        moves.append({"size": np.linalg.norm(step["residual_requested"][group[0]]) * 1000,
+                      "count": len(group),
+                      "applied": np.linalg.norm(applied) * 1000,
+                      "measured": (robot - hand) @ direction * 1000,
+                      "hand": np.linalg.norm(hand) * 1000})
+    return [move for move in moves if np.isfinite(move["measured"])]
+
+
+def mean_between(times, values, start, end):
+    inside = (times >= start) & (times <= end)
+    return values[inside].mean(axis=0) if inside.any() else np.full(values.shape[1], np.nan)
+
+
+def probe_summary(signals):
+    if not np.any(signals["step"]["residual_requested"]):
+        return ["residual 반응      보낸 residual이 없어 계산하지 않음"]
+    groups = defaultdict(list)
+    for move in probe_moves(signals):
+        groups[round(move["size"]), move["count"]].append(move)
+    lines = [f"residual 반응      (손이 {MAX_HAND_MOTION_MM:g} mm 넘게 움직인 동작은 제외)"]
+    for (size, count), moves in sorted(groups.items()):
+        still = [move for move in moves if move["hand"] <= MAX_HAND_MOTION_MM]
+        text = f"  {size} mm x {count}회"
+        if still:
+            applied = np.mean([move["applied"] for move in still])
+            measured = np.array([move["measured"] for move in still])
+            text += (f"  보냄 {applied:5.1f} mm → 실제 {measured.mean():5.1f} mm"
+                     f" ({measured.mean() / applied:4.0%}, 범위 {measured.min():.1f}~{measured.max():.1f})")
+        lines.append(text + f"  유효 {len(still)}/{len(moves)}")
+    return lines
 
 
 def summary(session):
@@ -99,6 +160,8 @@ def summary(session):
         lines.append(f"로봇 지연         {result['delay_ms']:.0f} ms")
         lines.append(f"지연 보정 후 오차 J1..J7 {errors} rad")
     lines.append(f"residual 누적     최대 {np.abs(step['b']).max():.4f} rad")
+    if config.get("probe"):
+        lines += probe_summary(signals)
     return lines
 
 
@@ -109,3 +172,6 @@ def save_report(session, folder=REPORTS):
     path = folder / f"{session.name}.txt"
     path.write_text(text + "\n")
     print(f"{text}\n저장: {path}", flush=True)
+    if yaml.safe_load((session / "config.yaml").read_text()).get("probe"):
+        raw = (session / "signals.jsonl").read_bytes()    # Short session: keep the raw data too
+        (folder / f"{session.name}.jsonl.gz").write_bytes(gzip.compress(raw))

@@ -12,6 +12,7 @@ import sys
 import yaml
 
 from paths import ROOT, WORKSPACE
+from probe import STEP_SIZES_MM
 from report import save_report
 
 UI_PYTHON = "/usr/bin/python3"    # System Tk supports Korean fonts (same as collect_data)
@@ -59,6 +60,7 @@ class Session:
     def __init__(self, config):
         self.folder = Path(config["session_root"]) / datetime.now().strftime("%Y%m%d_%H%M%S")
         self.folder.mkdir(parents=True)
+        self.config = config
         self.config_path = self.write_yaml("config.yaml", config)
         self.stop_requested = False
 
@@ -94,12 +96,14 @@ class Session:
 
         def stop_children():
             while children:
-                children.pop().stop()    # teleop_flow first: it turns following off
+                children.pop().stop()    # assist_node last: following must be off before it stops
 
         def on_ready(result, state):
             settings_path = self.write_yaml("teleop_settings.yaml", settings)
             children.append(self.start("teleop_flow.py", "--settings", settings_path,
                                        "--session", self.folder))
+            if self.config["probe"]:
+                children.append(self.start("probe.py", "--session", self.folder))
             signal.signal(signal.SIGINT, lambda *_: setattr(self, "stop_requested", True))
             self.show("running")
             print("준비 완료. GELLO 자세를 맞추고 record 버튼으로 시작하세요. 종료: UI 버튼 또는 Ctrl+C", flush=True)
@@ -152,7 +156,8 @@ def run_tests():
 
 def main():
     parser = argparse.ArgumentParser(description="GELLO teleop + residual policy")
-    parser.add_argument("command", nargs="?", default="run", choices=["run", "report", "test"])
+    parser.add_argument("command", nargs="?", default="run", choices=["run", "probe", "report", "test"],
+                        help="run: teleop, probe: residual 반응 측정, report: 결과 다시 계산, test: 로봇 없이 검사")
     parser.add_argument("session", nargs="?", type=Path, help="report할 세션 폴더 (기본: 최근 세션)")
     args = parser.parse_args()
     if args.command == "test":
@@ -160,8 +165,11 @@ def main():
     config = load_config(ROOT / "config.yaml")
     if args.command == "report":
         save_report(args.session or max(Path(config["session_root"]).iterdir()))
-    else:
-        run(config)
+        return 0
+    config["probe"] = args.command == "probe"
+    if config["probe"]:
+        config["residual"]["max_step_mm"] = max(STEP_SIZES_MM)
+    run(config)
     return 0
 
 
