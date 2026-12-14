@@ -1,0 +1,20 @@
+{
+  "captured_at_utc": "2026-12-14T13:42:45.965177+00:00",
+  "source": "droid@192.168.0.127",
+  "files": {
+    "dohyeon/start_server.sh": "601b94557da58bb65d94a1f4e000f840f8bd080a098f4c67868d8a67c986a768",
+    "dohyeon/control/run_server.py": "59e41db4c8a36385ab22de2add480ba6965b0133f5a88557911a60b6ddd6d030",
+    "dohyeon/control/gain_defaults.py": "d9525bbba9ae72b883ebfff9ddc83409deb910c11650bd7b9610ad8e99d82cad",
+    "dohyeon/control/launch_robot.sh": "62ea128b098238f94aaea67b0058c972b00f71328da70b399d7678b86cca3bbd",
+    "dohyeon/control/latest_joints.py": "5c42fa19913646aade48476a5aeeebb2d2ac35b2a099335b826497c6260ea532",
+    "dohyeon/control/smoothing.py": "98beaa663649430000a94ddd44432842730bc0386d6e5a3141a4f2c6cde7b482",
+    "dohyeon/control/interpolated_policy.py": "197e1e67890b46988f491aa94782822446bb27c10cbd6384fce860f906506e9f",
+    "dohyeon/control/reference.py": "e0d8723e544c4fac4bef005333b9b741145acb8f88bb97efb9fa50f95e9a02ef",
+    "dohyeon/control/collection_home.py": "e3544309befb68758a7a89e1c4c2f26083ac10dc0f7d947c46c53a340d5a0f91",
+    "dohyeon/control/quiet_live_logs.py": "ec0be8fd88bc8d47d9159ec2b225d56d04edeffca0b96ea22eb7b6085eba421a",
+    "base_droid/droid/franka/robot.py": "908c8433e832dc5c5edc0af2dc28cfa5da98e2912e6e0b9579ba814ed6301b1d",
+    "base_droid/droid/franka/launch_robot.sh": "0fdcd00d0a0754c827d6bfc8d69ff1be06537d8bdeb819f56854068d788edbaf",
+    "base_droid/droid/franka/launch_gripper.sh": "b1c40c90f8e7928bb2480884983eeb93df1873ee7dbc6892b5a1485b5fa299d2",
+    "base_droid/droid/misc/subprocess_utils.py": "05e06117b177b10f07626ccd27f198219bc9fe8ed38400581d6dfb1c4212854d"
+  }
+}

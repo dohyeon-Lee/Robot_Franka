@@ -1,5 +1,7 @@
 # 전용 NUC 서버
 
+다른 Franka의 NUC로 구성할 때는 [SETUP.md](SETUP.md)를 먼저 읽으세요. 설치 위치·파일 역할·기본 제어값·복사 방법·실제 NUC 코드 백업 방법을 정리했습니다. 이 폴더는 코드 보관본이며 새 NUC의 DROID/Polymetis 전체 설치를 대신하지 않습니다.
+
 `~/dohyeon/start_server.sh`는 직렬화와 스무딩을 ON으로 시작합니다. 수집 UI의 제어 전환 버튼은 제거했으며 수집기는 시작 시 두 옵션이 ON인지 확인합니다. 원래 `~/start_server.sh`와 공유 DROID 소스는 변경하지 않습니다.
 
 수집기는 추종 OFF 응답을 확인하고 녹화 버퍼를 닫은 뒤 `begin_collection_home`을 요청합니다. 현재 자세에서 정지 확인 → 기존 최소 jerk HOME 궤적 비동기 실행 → 기존 임피던스 hold → 도착/정지 확인 순서입니다. `advance_collection_home`만 작업을 진행하고 `get_collection_home_status`는 읽기 전용입니다. HOME 동안 새 추종 명령을 받지 않으며, 취소 시 현재 궤적을 종료하고 측정 자세를 유지합니다. 오류 발생 시 재시도·자동 복구·새 HOME을 시작하지 않습니다.
