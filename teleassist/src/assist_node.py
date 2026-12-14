@@ -18,6 +18,7 @@ import yaml
 import paths  # noqa: F401
 from joint_transport import joint_qos
 from kinematics import FrankaArm
+from observation import OBSERVATION_TOPIC, pack
 from residual import ResidualOffset
 
 GELLO_TOPIC = "/gello/joint_command"          # 7 joints + gripper, from the human
@@ -43,9 +44,12 @@ class AssistNode(Node):
         self.ee_pose = None           # Latest measured x, y, z, rx, ry, rz
         self.state_time = -np.inf
         self.residual = np.zeros(3)
+        self.residual_received = False
+        self.step = 0                 # Control steps since following started
 
         qos = joint_qos(joint_profile)
         self.command_pub = self.create_publisher(Float64MultiArray, COMMAND_TOPIC, qos)
+        self.observation_pub = self.create_publisher(Float64MultiArray, OBSERVATION_TOPIC, 1)
         self.create_subscription(Float64MultiArray, GELLO_TOPIC, self.on_gello, qos)
         self.create_subscription(Float64MultiArray, RESIDUAL_TOPIC, self.on_residual, 1)
         self.create_subscription(Float64MultiArray, "/droid_ros/joint_positions", self.on_joints, 10)
@@ -62,9 +66,12 @@ class AssistNode(Node):
             self.get_logger().error("Ignored an invalid GELLO command")
             return
         self.gello = gello
-        command = np.append(self.offset.command(gello[:7]), gello[7])
+        command = self.command()
         self.command_pub.publish(Float64MultiArray(data=command.tolist()))
         self.log("command", human=gello, command=command)
+
+    def command(self):
+        return np.append(self.offset.command(self.gello[:7]), self.gello[7])
 
     def on_residual(self, msg):
         if not self.following:
@@ -72,6 +79,7 @@ class AssistNode(Node):
         residual = np.array(msg.data)
         if residual.shape == (3,) and np.isfinite(residual).all():
             self.residual = residual
+            self.residual_received = True
 
     def on_joints(self, msg):
         self.joints = np.array(msg.data)
@@ -100,18 +108,27 @@ class AssistNode(Node):
 
     def control_step(self):
         requested, self.residual = self.residual, np.zeros(3)   # Use each residual once.
+        received, self.residual_received = self.residual_received, False
         state_is_fresh = time.monotonic() - self.state_time <= MAX_STATE_AGE_S
         if not self.following or self.gello is None or not state_is_fresh:
             self.previous_gello = None
+            self.step = 0
             return
 
         jacobian = self.arm.jacobian(self.joints[:7], self.ee_pose[:3])
         applied = self.offset.step(requested, jacobian)
         if self.previous_gello is not None:
             human_motion = jacobian[:3] @ (self.gello[:7] - self.previous_gello[:7])
-            self.log("step", human_motion=human_motion, gripper=self.gello[7:],
-                     residual_requested=requested, residual=applied, b=self.offset.b)
+            self.log("step", step=np.array(self.step), human_motion=human_motion, gripper=self.gello[7:],
+                     residual_received=np.array(received), residual_requested=requested,
+                     residual=applied, b=self.offset.b, offset=self.offset.distance(jacobian))
         self.previous_gello = self.gello
+
+        # The policy answers this with the residual for the next control step.
+        self.observation_pub.publish(Float64MultiArray(data=pack(
+            step=self.step, joints=self.joints, command=self.command(), ee_pose=self.ee_pose,
+            b=self.offset.b, offset=self.offset.distance(jacobian))))
+        self.step += 1
 
     def log(self, kind, **values):
         record = {"kind": kind, "t": time.monotonic()}

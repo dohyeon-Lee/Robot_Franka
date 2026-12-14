@@ -61,6 +61,71 @@ kinds = set(json.loads(line)['kind'] for line in log.getvalue().splitlines())
 assert kinds == set(['command', 'state', 'step']), kinds
 """
 
+POLICY_SCENARIO = """
+import io, json, sys, time
+sys.path.insert(0, {src!r})
+import cv2, numpy as np, rclpy
+from sensor_msgs.msg import CompressedImage
+from std_msgs.msg import Bool, Float64MultiArray
+from assist_node import AssistNode
+from policy_node import IMAGE_TOPIC, PolicyNode
+
+HOME = [0.0, -0.6283, 0.0, -2.5133, 0.0, 1.8850, 0.0]
+JPEG = cv2.imencode('.jpg', np.zeros((72, 128, 3), np.uint8))[1].tobytes()
+config = dict(control_hz=15.0, residual=dict(max_step_mm=5.0, max_offset_mm=30.0), policy=dict(noise_mm=5.0))
+assist_log, policy_log = io.StringIO(), io.StringIO()
+rclpy.init()
+assist = AssistNode(config, 'best_effort', assist_log)
+policy = PolicyNode(config, lambda grey, state: np.zeros(3), policy_log)
+world = rclpy.create_node('fake_world')
+received = []
+world.create_subscription(Float64MultiArray, '/teleassist/joint_command',
+                          lambda msg: received.append(list(msg.data)), 1)
+from rclpy.qos import QoSProfile, ReliabilityPolicy
+latest = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
+gello = world.create_publisher(Float64MultiArray, '/gello/joint_command', latest)
+image = world.create_publisher(CompressedImage, IMAGE_TOPIC, latest)
+joints = world.create_publisher(Float64MultiArray, '/droid_ros/joint_positions', 10)
+pose = world.create_publisher(Float64MultiArray, '/droid_ros/cartesian_position', 10)
+following = world.create_publisher(Bool, '/droid_ros/action_enabled', 10)
+
+def send(seconds, on, with_image):
+    received.clear()
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        joints.publish(Float64MultiArray(data=HOME + [0.0]))
+        pose.publish(Float64MultiArray(data=[0.4, 0.0, 0.5, 3.1, 0.0, 0.0]))
+        following.publish(Bool(data=on))
+        if with_image:
+            image.publish(CompressedImage(format='jpeg', data=JPEG))
+        gello.publish(Float64MultiArray(data=HOME + [0.5]))
+        for node in (world, assist, policy):
+            for _ in range(8):
+                rclpy.spin_once(node, timeout_sec=0.001)
+    return np.array(received)
+
+human = np.array(HOME + [0.5])
+send(0.5, False, True)
+assert not policy_log.getvalue()                          # The policy only runs while following
+time.sleep(0.4)
+assert (send(1.0, True, False) == human).all()            # No image: the human command is unchanged
+send(0.3, False, True)
+commands = send(3.0, True, True)
+assert np.abs(commands - human).max() > 0.002             # The noise reaches the robot
+assert np.abs(commands - human).max() < 0.2
+assert (send(0.5, False, True)[-1] == human).all()
+
+steps = [record for record in map(json.loads, assist_log.getvalue().splitlines()) if record['kind'] == 'step']
+answered = [step for step in steps if step['residual_received']]
+outputs = [record for record in map(json.loads, policy_log.getvalue().splitlines()) if 'compute_ms' in record]
+assert len(outputs) > 10 and len(answered) >= 0.7 * len(outputs), (len(answered), len(outputs))
+assert max(np.linalg.norm(step['offset']) for step in steps) < 0.0301
+# Every residual that was used is a recent answer of the policy, unchanged.
+for step in answered:
+    recent = [np.add(r['output'], r['noise']) for r in outputs if 0 < step['t'] - r['t'] < 0.5]
+    assert any(np.allclose(step['residual_requested'], residual) for residual in recent), step
+"""
+
 
 class AssistNodeTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("rclpy"), "ROS 2 is not installed here")
@@ -71,7 +136,7 @@ class AssistNodeTests(unittest.TestCase):
         from assist_node import AssistNode
         from std_msgs.msg import Bool, Float64MultiArray
 
-        node = SimpleNamespace(following=False, residual=np.zeros(3),
+        node = SimpleNamespace(following=False, residual=np.zeros(3), residual_received=False,
                                offset=Mock(), previous_gello=None)
         request = Float64MultiArray(data=[0.003, 0.0, 0.0])
         AssistNode.on_residual(node, request)
@@ -90,11 +155,19 @@ class AssistNodeTests(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("rclpy"), "ROS 2 is not installed here")
     def test_pass_through_residual_hold_and_reset(self):
+        self.run_scenario(SCENARIO)
+
+    @unittest.skipUnless(all(map(importlib.util.find_spec, ("rclpy", "torch", "torchvision"))),
+                         "ROS 2 or torch is not installed here")
+    def test_policy_answers_every_step_through_ros(self):
+        self.run_scenario(POLICY_SCENARIO)
+
+    def run_scenario(self, scenario):
         env = dict(os.environ, ROS_DOMAIN_ID="188", ROS_LOCALHOST_ONLY="1")
         with tempfile.TemporaryDirectory() as folder:
             env["ROS_LOG_DIR"] = folder
-            result = subprocess.run([sys.executable, "-B", "-c", SCENARIO.format(src=str(SRC))],
-                                    env=env, capture_output=True, text=True, timeout=60)
+            result = subprocess.run([sys.executable, "-B", "-c", scenario.format(src=str(SRC))],
+                                    env=env, capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 

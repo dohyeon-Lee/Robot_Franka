@@ -24,9 +24,9 @@ class ResidualOffset:
             return np.zeros(3)
 
         # Limit the single step, then the total distance from the GELLO pose.
-        offset = jacobian[:3] @ self.b
-        target = _limit_norm(offset + _limit_norm(dx, self.max_step_m), self.max_offset_m)
-        dx = _limit_norm(target - offset, self.max_step_m)
+        offset = self.distance(jacobian)
+        target = limit_norm(offset + limit_norm(dx, self.max_step_m), self.max_offset_m)
+        dx = limit_norm(target - offset, self.max_step_m)
 
         dq = _solve_position_step(jacobian, dx)
         dq *= min(1.0, MAX_JOINT_STEP_RAD / max(np.abs(dq).max(), 1e-12))
@@ -34,6 +34,10 @@ class ResidualOffset:
             return np.zeros(3)
         self.b = self.b + dq
         return jacobian[:3] @ dq
+
+    def distance(self, jacobian):
+        """b as an end-effector displacement in metres (x, y, z)."""
+        return jacobian[:3] @ self.b
 
     def command(self, q_gello):
         """Add b without crossing a joint limit; the human command is never reduced."""
@@ -49,6 +53,6 @@ def _solve_position_step(jacobian, dx):
     return jacobian.T @ np.linalg.solve(damped, twist)
 
 
-def _limit_norm(vector, limit):
+def limit_norm(vector, limit):
     norm = np.linalg.norm(vector)
     return vector if norm <= limit else vector * (limit / norm)

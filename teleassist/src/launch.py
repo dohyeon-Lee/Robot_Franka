@@ -26,6 +26,8 @@ def load_config(path):
                         ("residual.max_offset_mm", residual["max_offset_mm"])]:
         if not math.isfinite(value) or value <= 0:
             raise ValueError(f"{name}은 0보다 커야 합니다: {value}")
+    if not 0 <= config["policy"]["noise_mm"] <= residual["max_offset_mm"] / 2:
+        raise ValueError("policy.noise_mm은 0 이상, residual.max_offset_mm의 절반 이하여야 합니다.")
     config["session_root"] = str((path.parent / config["session_root"]).resolve())
     return config
 
@@ -92,6 +94,8 @@ class Session:
         children = [self.start("assist_node.py", "--config", self.config_path,
                                "--joint-profile", joint_profile(settings),
                                "--log", self.folder / "signals.jsonl")]
+        if self.config["mode"] == "policy":
+            children.append(self.start("policy_node.py", "--config", self.config_path, "--session", self.folder))
         previous_handler = signal.getsignal(signal.SIGINT)
 
         def stop_children():
@@ -102,7 +106,7 @@ class Session:
             settings_path = self.write_yaml("teleop_settings.yaml", settings)
             children.append(self.start("teleop_flow.py", "--settings", settings_path,
                                        "--session", self.folder))
-            if self.config["probe"]:
+            if self.config["mode"] == "probe":
                 children.append(self.start("probe.py", "--session", self.folder))
             signal.signal(signal.SIGINT, lambda *_: setattr(self, "stop_requested", True))
             self.show("running")
@@ -132,7 +136,8 @@ def run(config):
     session = Session(config)
     print(f"세션: {session.folder}", flush=True)
     session.show("preparing")
-    session.start("ui.py", "--session", session.folder, python=UI_PYTHON)
+    session.start("ui.py", "--session", session.folder,
+                  "--max-offset-mm", config["residual"]["max_offset_mm"], python=UI_PYTHON)
     try:
         settings = load_teleop_settings(session.folder)
         require_backend(settings)
@@ -156,8 +161,8 @@ def run_tests():
 
 def main():
     parser = argparse.ArgumentParser(description="GELLO teleop + residual policy")
-    parser.add_argument("command", nargs="?", default="run", choices=["run", "probe", "report", "test"],
-                        help="run: teleop, probe: residual 반응 측정, report: 결과 다시 계산, test: 로봇 없이 검사")
+    parser.add_argument("command", nargs="?", default="run", choices=["run", "probe", "policy", "report", "test"],
+                        help="run: teleop, probe: residual 반응 측정, policy: policy 연결, report: 결과 다시 계산, test: 로봇 없이 검사")
     parser.add_argument("session", nargs="?", type=Path, help="report할 세션 폴더 (기본: 최근 세션)")
     args = parser.parse_args()
     if args.command == "test":
@@ -166,8 +171,8 @@ def main():
     if args.command == "report":
         save_report(args.session or max(Path(config["session_root"]).iterdir()))
         return 0
-    config["probe"] = args.command == "probe"
-    if config["probe"]:
+    config["mode"] = args.command
+    if config["mode"] == "probe":
         config["residual"]["max_step_mm"] = max(STEP_SIZES_MM)
     run(config)
     return 0

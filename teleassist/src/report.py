@@ -13,6 +13,8 @@ REPORTS = ROOT / "reports"
 STILL_WINDOW_S = 5.0
 MOVE_GAP_S = 0.5           # Probe steps further apart than this are separate moves
 MAX_HAND_MOTION_MM = 2.0
+LONG_GAP_MS = 150
+HUMAN_MOVING_MM = 1.5      # Per step; above the tremor measured with GELLO held still
 MAX_COMMAND_GAP_S = 0.3    # A longer gap means following was turned off
 
 
@@ -30,7 +32,8 @@ def load_signals(session):
 
 def message_rate(times):
     gaps = np.diff(times)
-    return {"hz": 1 / np.median(gaps), "max_gap_ms": gaps.max() * 1000}
+    return {"hz": 1 / np.median(gaps), "max_gap_ms": gaps.max() * 1000,
+            "long_gaps": int((gaps * 1000 > LONG_GAP_MS).sum())}
 
 
 def stillest_window(times, motion_mm, seconds=STILL_WINDOW_S):
@@ -107,6 +110,28 @@ def probe_moves(signals):
     return [move for move in moves if np.isfinite(move["measured"])]
 
 
+def human_moving_ratio(step):
+    return np.mean(np.linalg.norm(step["human_motion"], axis=1) * 1000 > HUMAN_MOVING_MM)
+
+
+def policy_summary(session, step):
+    config = yaml.safe_load((session / "config.yaml").read_text())
+    records = [json.loads(line) for line in (session / "policy.jsonl").read_text().splitlines()]
+    used = [record for record in records if "compute_ms" in record]
+    if not used:
+        return ["policy            실행된 step이 없음"]
+    compute = np.array([record["compute_ms"] for record in used])
+    image_age = np.array([record["image_age_ms"] for record in used])
+    offset = np.linalg.norm(step["offset"], axis=1) * 1000
+    at_limit = np.mean(offset > 0.95 * config["residual"]["max_offset_mm"])
+    return [
+        f"policy 계산       중앙값 {np.median(compute):.0f}, 99% {np.percentile(compute, 99):.0f} ms",
+        f"policy 영상 지연  중앙값 {np.median(image_age):.0f}, 99% {np.percentile(image_age, 99):.0f} ms",
+        f"policy 누락       step의 {np.mean(~step['residual_received']):.1%}, 영상 끊김 {len(records) - len(used)} step",
+        f"보정 누적         중앙값 {np.median(offset):.1f}, 최대 {offset.max():.1f} mm, 한도 근처 {at_limit:.0%}",
+    ]
+
+
 def mean_between(times, values, start, end):
     inside = (times >= start) & (times <= end)
     return values[inside].mean(axis=0) if inside.any() else np.full(values.shape[1], np.nan)
@@ -139,7 +164,8 @@ def summary(session):
 
     if len(signals.get("command", {}).get("t", [])) > 1:
         rate = message_rate(signals["command"]["t"])
-        lines.append(f"GELLO 수신 주기   {rate['hz']:.1f} Hz, 최대 공백 {rate['max_gap_ms']:.0f} ms")
+        lines.append(f"GELLO 수신 주기   {rate['hz']:.1f} Hz, 최대 공백 {rate['max_gap_ms']:.0f} ms"
+                     f", {LONG_GAP_MS} ms 초과 {rate['long_gaps']}번")
     if "state" in signals:
         mismatch = ee_model_mismatch_mm(signals["state"])
         lines.append(f"EE 모델 차이      최대 {mismatch:.2f} mm (1 mm를 크게 넘으면 Jacobian 기준점 확인)")
@@ -160,8 +186,11 @@ def summary(session):
         lines.append(f"로봇 지연         {result['delay_ms']:.0f} ms")
         lines.append(f"지연 보정 후 오차 J1..J7 {errors} rad")
     lines.append(f"residual 누적     최대 {np.abs(step['b']).max():.4f} rad")
-    if config.get("probe"):
+    lines.append(f"사람이 움직인 시간 {human_moving_ratio(step):.0%} ({HUMAN_MOVING_MM:g} mm/step 초과)")
+    if config.get("mode") == "probe":
         lines += probe_summary(signals)
+    if config.get("mode") == "policy":
+        lines += policy_summary(session, step)
     return lines
 
 
@@ -172,6 +201,6 @@ def save_report(session, folder=REPORTS):
     path = folder / f"{session.name}.txt"
     path.write_text(text + "\n")
     print(f"{text}\n저장: {path}", flush=True)
-    if yaml.safe_load((session / "config.yaml").read_text()).get("probe"):
+    if yaml.safe_load((session / "config.yaml").read_text()).get("mode") in ("probe", "policy"):
         raw = (session / "signals.jsonl").read_bytes()    # Short session: keep the raw data too
         (folder / f"{session.name}.jsonl.gz").write_bytes(gzip.compress(raw))

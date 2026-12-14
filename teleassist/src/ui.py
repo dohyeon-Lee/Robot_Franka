@@ -52,8 +52,10 @@ def joint_alignment(flow, now_ns):
 
 
 class Window:
-    def __init__(self, session):
+    def __init__(self, session, max_offset_mm):
         self.session = session
+        self.max_offset_mm = max_offset_mm
+        self.offset_mm = 0.0      # How far the residual has moved the robot away from GELLO
         self.frames = {}          # camera: (receive time, JPEG bytes)
         self.photos = {}          # Tk needs a live reference to each displayed image
         self.drawn = {}           # camera: (receive time, panel size) already on screen
@@ -128,6 +130,8 @@ class Window:
         footer.pack(side="bottom", fill="x")
         self.record = tk.Label(footer, text="RECORD 버튼", font=(FONT, 12, "bold"), padx=16, pady=8)
         self.record.pack(side="left")
+        self.offset = ttk.Label(footer)
+        self.offset.pack(side="left", padx=16)
         self.exit_button = ttk.Button(footer, text="종료", command=self.request_exit)
         self.exit_button.pack(side="right")
 
@@ -166,6 +170,7 @@ class Window:
 
         self.show_alignment(joint_alignment(flow, time.monotonic_ns()))
         self.show_record_button()
+        self.show_offset()
         for camera in CAMERAS:
             self.show_camera(camera)
         if self.phase == "closed" and not self.closing:
@@ -193,6 +198,12 @@ class Window:
     def show_record_button(self):
         pressed = time.monotonic() - self.record_pressed < 1.5
         self.record.configure(bg="#1971c2" if pressed else NEUTRAL[0], fg="white" if pressed else TEXT)
+
+    def show_offset(self):
+        offset_mm = self.offset_mm if self.phase == "following" else 0.0
+        near_limit = offset_mm > 0.9 * self.max_offset_mm
+        self.offset.configure(text=f"보정 누적 {offset_mm:.0f} / {self.max_offset_mm:.0f} mm",
+                              foreground=BAD[1] if near_limit else TEXT)
 
     def show_camera(self, camera):
         if camera not in self.frames:
@@ -224,12 +235,19 @@ class Window:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--session", type=Path, required=True)
-    window = Window(parser.parse_args().session)
+    parser.add_argument("--max-offset-mm", type=float, required=True)
+    args = parser.parse_args()
+    window = Window(args.session, args.max_offset_mm)
 
     import rclpy
     from rclpy.qos import QoSProfile, ReliabilityPolicy
     from sensor_msgs.msg import CompressedImage
-    from std_msgs.msg import Bool
+    from std_msgs.msg import Bool, Float64MultiArray
+    from observation import OBSERVATION_TOPIC, unpack
+
+    def on_observation(msg):
+        window.offset_mm = math.hypot(*unpack(msg.data)["offset"]) * 1000
+
     rclpy.init(args=[])
     node = rclpy.create_node("teleassist_ui")
     latest_only = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
@@ -238,8 +256,10 @@ def main():
                                  lambda msg, camera=camera: window.on_image(camera, msg), latest_only)
     node.create_subscription(Bool, "/gello/switch/record", window.on_record, 10)
 
+    node.create_subscription(Float64MultiArray, OBSERVATION_TOPIC, on_observation, 1)
+
     def receive():
-        for _ in range(6):
+        for _ in range(8):
             rclpy.spin_once(node, timeout_sec=0)
     window.run(poll=receive)
 

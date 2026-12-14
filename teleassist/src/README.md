@@ -2,7 +2,7 @@
 
 GELLO teleop 중간에서 `q_cmd = q_gello + b`를 로봇에 보냅니다. 설계는 [DESIGN.md](../DESIGN.md)에 있습니다.
 
-현재는 1단계입니다. residual policy가 아직 없어 `b = 0`이고, 기존 teleop과 같은 명령이 나갑니다.
+손목 영상을 보는 policy까지 연결돼 있지만 아직 학습하지 않아 출력이 0입니다. 노이즈를 켜지 않으면 기존 teleop과 같은 명령이 나갑니다.
 
 ## 실행
 
@@ -13,6 +13,7 @@ cd /home/rllab2/dohyeon/Robot_Franka/teleassist
 ./run.sh test     # 로봇 없이 검사
 ./run.sh          # UI 열기 → HOME → record 버튼으로 시작/정지. 종료는 UI 버튼 또는 Ctrl+C
 ./run.sh probe    # 위와 같고, 추종 중 residual을 자동으로 보내 반응을 측정
+./run.sh policy   # 위와 같고, policy를 함께 실행
 ./run.sh report   # 최근 세션의 측정 결과를 다시 계산
 ```
 
@@ -23,6 +24,21 @@ cd /home/rllab2/dohyeon/Robot_Franka/teleassist
 record로 추종을 시작한 뒤 **78초 동안 GELLO를 가만히 들고 있으면** 됩니다. 처음 10초는 손떨림을 재고, 이후 로봇이 앞뒤·좌우·위아래로 1, 3, 5 mm씩 1회와 5회 연속으로 움직였다가 돌아옵니다. 시작 위치에서 최대 25 mm 벗어나며, 첫 이동은 앞·왼쪽·위 방향입니다. 언제든 record로 멈출 수 있습니다.
 
 리포트에는 보낸 거리와 실제로 움직인 거리가 나옵니다. 손이 움직인 만큼은 빼고 계산하며, 손이 2 mm 넘게 움직인 동작은 제외합니다. 원본 신호도 `reports/<세션>.jsonl.gz`로 저장됩니다.
+
+### policy 실행 (`./run.sh policy`)
+
+assist 노드가 매 step(15 Hz) 로봇 상태를 보내면 policy가 residual로 답하고, 그 값은 다음 step에 적용됩니다.
+손목 영상이 0.3초 넘게 끊기면 residual을 보내지 않습니다. 사람의 명령은 policy를 기다리지 않습니다.
+
+| policy 입력 | 크기 |
+|---|---|
+| 손목 왼쪽 영상 → 흑백 224×224 → 고정 ResNet-18 | 512 |
+| 최근 5 step의 관절각, gripper, 최종 명령 − 측정 관절각, gripper 명령 | 80 |
+| 현재 EE 위치와 자세, `b`, `b`의 EE 거리 | 19 |
+
+`config.yaml`의 `policy.noise_mm`을 0보다 크게 하면 **로봇이 스스로 흔들립니다.** 원점 근처의 임의의 점으로 3~8 step 동안 이동하고 새 점을 뽑습니다. 매번 방향을 바꾸면 마찰에 묻히고, 이동을 계속 더하기만 하면 `b`가 금방 한도에 닿기 때문입니다.
+
+화면 아래의 `보정 누적`은 GELLO 자세에서 벗어난 거리입니다. 너무 커지면 record로 멈추면 됩니다. HOME으로 돌아가며 0이 됩니다.
 
 ### 일반 측정
 
@@ -50,10 +66,14 @@ record로 추종을 시작한 뒤 **78초 동안 GELLO를 가만히 들고 있�
 | `paths.py` | 폴더 위치, 기존 모듈 import 경로 |
 | `residual.py` | EE 이동량 → `b` 누적, 크기와 관절 한계 제한 |
 | `kinematics.py` | Franka FK와 Jacobian |
+| `policy_node.py` | 매 step policy를 실행해 residual 발행 |
+| `policy.py` | actor와 탐색 노이즈 |
+| `observation.py` | policy가 받는 상태 메시지와 최근 5 step 기록 |
+| `vision.py` | 손목 영상 전처리와 ResNet-18 |
 | `probe.py` | residual 반응 실험의 순서와 발행 |
 | `report.py` | 수신 주기, 손떨림, 지연, 추종 오차 계산 |
 
-각 프로세스의 로그는 세션 폴더의 `assist_node.log`, `teleop_flow.log`, `ui.log`에 남습니다.
+각 프로세스의 로그는 세션 폴더의 `assist_node.log`, `policy_node.log`, `teleop_flow.log`, `ui.log`에 남습니다.
 assist 노드가 멈추면 로봇은 마지막 목표에서 정지하고 실행기가 종료 절차를 시작합니다.
 
 ## residual 입력
@@ -70,6 +90,9 @@ assist 노드가 멈추면 로봇은 마지막 목표에서 정지하고 실행�
 | `command` | 사람 명령 `human`, 로봇으로 보낸 명령 `command` |
 | `applied` | 시작 ramp까지 거쳐 실제 실행된 `action` |
 | `state` | 측정 관절각 `joints`, EE 자세 `ee_pose` |
-| `step` | 사람의 EE 이동량 `human_motion`, residual 요청값과 적용값, `b` |
+| `step` | 사람의 EE 이동량 `human_motion`, residual 요청값과 적용값, `b`와 그 EE 거리 `offset` |
+
+`policy.jsonl`에는 step마다 policy 출력, 노이즈, 계산 시간, 영상 지연을 저장합니다.
+`probe`와 `policy` 실행은 `signals.jsonl`을 압축해 `reports/`에도 저장합니다.
 
 영상은 아직 저장하지 않습니다.
