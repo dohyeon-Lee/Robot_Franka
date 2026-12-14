@@ -1,0 +1,2738 @@
+[
+ {
+  "name": "RL 없음 (모방만)",
+  "seed": 0,
+  "curve": [
+   {
+    "step": 0,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 11.1,
+     "path_cm": 88.50050983593499,
+     "turn_deg": 102.40659633734289,
+     "pulls": 2.1875,
+     "steering_share": 0.888,
+     "offset_cm": 0.0,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 11.883333333333333,
+     "path_cm": 91.10812616520327,
+     "turn_deg": 95.64233157213988,
+     "pulls": 2.25,
+     "steering_share": 0.713,
+     "offset_cm": 0.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 0.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 3000,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 9.841666666666667,
+     "path_cm": 53.752034752560654,
+     "turn_deg": 70.65861689586438,
+     "pulls": 1.8125,
+     "steering_share": 0.7873333333333333,
+     "offset_cm": 15.768473272835154,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 0.8999999999999999,
+     "steering_s": 28.222222222222225,
+     "path_cm": 123.26793644304205,
+     "turn_deg": 130.03091071392265,
+     "pulls": 1.6666666666666667,
+     "steering_share": 0.42333333333333334,
+     "offset_cm": 25.465928157929145,
+     "done": 3
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 19.795899695391746,
+     "done": 0
+    }
+   },
+   {
+    "step": 6000,
+    "active": {
+     "per_minute": 4.2,
+     "steering_s": 9.728571428571428,
+     "path_cm": 51.39929197572627,
+     "turn_deg": 52.010231386704625,
+     "pulls": 1.7142857142857142,
+     "steering_share": 0.681,
+     "offset_cm": 16.6655074419149,
+     "done": 14
+    },
+    "sparse": {
+     "per_minute": 3.0,
+     "steering_s": 7.94,
+     "path_cm": 39.69054702097846,
+     "turn_deg": 36.78897680452116,
+     "pulls": 1.0,
+     "steering_share": 0.397,
+     "offset_cm": 16.753661416533554,
+     "done": 10
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 19.022913747184543,
+     "done": 0
+    }
+   },
+   {
+    "step": 9000,
+    "active": {
+     "per_minute": 4.5,
+     "steering_s": 9.124444444444444,
+     "path_cm": 50.20178779983724,
+     "turn_deg": 48.05642445976823,
+     "pulls": 1.6666666666666667,
+     "steering_share": 0.6843333333333333,
+     "offset_cm": 13.854142021199467,
+     "done": 15
+    },
+    "sparse": {
+     "per_minute": 4.2,
+     "steering_s": 6.076190476190476,
+     "path_cm": 36.07692044541637,
+     "turn_deg": 14.106422788537014,
+     "pulls": 0.21428571428571427,
+     "steering_share": 0.42533333333333334,
+     "offset_cm": 16.35097055020354,
+     "done": 14
+    },
+    "off": {
+     "per_minute": 0.6,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 22.374914519915766,
+     "done": 2
+    }
+   },
+   {
+    "step": 12000,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 8.491666666666667,
+     "path_cm": 46.57614950651106,
+     "turn_deg": 53.60784144752313,
+     "pulls": 0.8125,
+     "steering_share": 0.6793333333333333,
+     "offset_cm": 14.452598799013433,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 2.6999999999999997,
+     "steering_s": 9.570370370370371,
+     "path_cm": 50.13006919138984,
+     "turn_deg": 28.179524475564545,
+     "pulls": 0.3333333333333333,
+     "steering_share": 0.43066666666666664,
+     "offset_cm": 12.202575707392752,
+     "done": 9
+    },
+    "off": {
+     "per_minute": 0.3,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 17.290462690594232,
+     "done": 1
+    }
+   }
+  ]
+ },
+ {
+  "name": "RL 없음 (모방만)",
+  "seed": 1,
+  "curve": [
+   {
+    "step": 0,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 11.1,
+     "path_cm": 88.50050983593499,
+     "turn_deg": 102.40659633734289,
+     "pulls": 2.1875,
+     "steering_share": 0.888,
+     "offset_cm": 0.0,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 11.883333333333333,
+     "path_cm": 91.10812616520327,
+     "turn_deg": 95.64233157213988,
+     "pulls": 2.25,
+     "steering_share": 0.713,
+     "offset_cm": 0.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 0.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 3000,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 10.666666666666666,
+     "path_cm": 55.60458396111155,
+     "turn_deg": 86.25691433341058,
+     "pulls": 1.125,
+     "steering_share": 0.8533333333333334,
+     "offset_cm": 16.696226298859735,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 2.6999999999999997,
+     "steering_s": 13.103703703703705,
+     "path_cm": 68.29462542319578,
+     "turn_deg": 55.730764422589495,
+     "pulls": 0.7777777777777778,
+     "steering_share": 0.5896666666666667,
+     "offset_cm": 17.93674735632307,
+     "done": 9
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 19.724246480192082,
+     "done": 0
+    }
+   },
+   {
+    "step": 6000,
+    "active": {
+     "per_minute": 5.1,
+     "steering_s": 9.345098039215687,
+     "path_cm": 49.85385807251591,
+     "turn_deg": 62.09881140844095,
+     "pulls": 1.3529411764705883,
+     "steering_share": 0.7943333333333333,
+     "offset_cm": 13.656161198987714,
+     "done": 17
+    },
+    "sparse": {
+     "per_minute": 3.0,
+     "steering_s": 9.993333333333334,
+     "path_cm": 50.655856455597046,
+     "turn_deg": 51.19151089969896,
+     "pulls": 1.8,
+     "steering_share": 0.49966666666666665,
+     "offset_cm": 20.857607628484843,
+     "done": 10
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 22.566221971893857,
+     "done": 0
+    }
+   },
+   {
+    "step": 9000,
+    "active": {
+     "per_minute": 5.1,
+     "steering_s": 8.023529411764706,
+     "path_cm": 40.98337662142906,
+     "turn_deg": 60.81068098492668,
+     "pulls": 1.1764705882352942,
+     "steering_share": 0.682,
+     "offset_cm": 11.813011376357196,
+     "done": 17
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 7.583333333333333,
+     "path_cm": 37.70280389810365,
+     "turn_deg": 34.035525375540395,
+     "pulls": 0.75,
+     "steering_share": 0.455,
+     "offset_cm": 13.877113251896134,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 19.986845689410167,
+     "done": 0
+    }
+   },
+   {
+    "step": 12000,
+    "active": {
+     "per_minute": 5.1,
+     "steering_s": 7.6196078431372545,
+     "path_cm": 39.65892428522423,
+     "turn_deg": 41.520933508114325,
+     "pulls": 1.1176470588235294,
+     "steering_share": 0.6476666666666666,
+     "offset_cm": 13.519791069141196,
+     "done": 17
+    },
+    "sparse": {
+     "per_minute": 3.9,
+     "steering_s": 6.246153846153846,
+     "path_cm": 33.40162285195713,
+     "turn_deg": 19.936950404957777,
+     "pulls": 0.6923076923076923,
+     "steering_share": 0.406,
+     "offset_cm": 18.59764453744107,
+     "done": 13
+    },
+    "off": {
+     "per_minute": 0.3,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 21.510225972365937,
+     "done": 1
+    }
+   }
+  ]
+ },
+ {
+  "name": "누적 한도 5cm",
+  "seed": 1,
+  "curve": [
+   {
+    "step": 0,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 11.1,
+     "path_cm": 88.50050983593499,
+     "turn_deg": 102.40659633734289,
+     "pulls": 2.1875,
+     "steering_share": 0.888,
+     "offset_cm": 0.0,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 11.883333333333333,
+     "path_cm": 91.10812616520327,
+     "turn_deg": 95.64233157213988,
+     "pulls": 2.25,
+     "steering_share": 0.713,
+     "offset_cm": 0.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 0.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 3000,
+    "active": {
+     "per_minute": 5.3999999999999995,
+     "steering_s": 9.95925925925926,
+     "path_cm": 66.61438916600804,
+     "turn_deg": 65.35391475321286,
+     "pulls": 1.7777777777777777,
+     "steering_share": 0.8963333333333333,
+     "offset_cm": 4.9812045385302355,
+     "done": 18
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 9.627777777777778,
+     "path_cm": 66.26689332108282,
+     "turn_deg": 54.026586536471854,
+     "pulls": 1.5,
+     "steering_share": 0.5776666666666667,
+     "offset_cm": 5.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 5.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 6000,
+    "active": {
+     "per_minute": 5.1,
+     "steering_s": 10.145098039215686,
+     "path_cm": 67.27831061526247,
+     "turn_deg": 56.43586786100191,
+     "pulls": 2.411764705882353,
+     "steering_share": 0.8623333333333333,
+     "offset_cm": 4.999999999999999,
+     "done": 17
+    },
+    "sparse": {
+     "per_minute": 4.2,
+     "steering_s": 8.780952380952382,
+     "path_cm": 60.692783186149974,
+     "turn_deg": 29.194981075428995,
+     "pulls": 1.1428571428571428,
+     "steering_share": 0.6146666666666667,
+     "offset_cm": 5.0,
+     "done": 14
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 5.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 9000,
+    "active": {
+     "per_minute": 6.0,
+     "steering_s": 8.393333333333334,
+     "path_cm": 56.224287298417245,
+     "turn_deg": 51.193464277528264,
+     "pulls": 0.9,
+     "steering_share": 0.8393333333333334,
+     "offset_cm": 4.955607109825467,
+     "done": 20
+    },
+    "sparse": {
+     "per_minute": 4.5,
+     "steering_s": 9.564444444444444,
+     "path_cm": 67.48906937089671,
+     "turn_deg": 42.47695902187417,
+     "pulls": 0.9333333333333333,
+     "steering_share": 0.7173333333333334,
+     "offset_cm": 5.0,
+     "done": 15
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 5.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 12000,
+    "active": {
+     "per_minute": 5.3999999999999995,
+     "steering_s": 9.414814814814815,
+     "path_cm": 62.31623630959906,
+     "turn_deg": 54.27097260015249,
+     "pulls": 1.0,
+     "steering_share": 0.8473333333333334,
+     "offset_cm": 4.999999999999999,
+     "done": 18
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 8.561111111111112,
+     "path_cm": 58.11220611132316,
+     "turn_deg": 37.3763066909295,
+     "pulls": 1.3333333333333333,
+     "steering_share": 0.5136666666666667,
+     "offset_cm": 5.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 5.0,
+     "done": 0
+    }
+   }
+  ]
+ },
+ {
+  "name": "기본",
+  "seed": 1,
+  "curve": [
+   {
+    "step": 0,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 11.1,
+     "path_cm": 88.50050983593499,
+     "turn_deg": 102.40659633734289,
+     "pulls": 2.1875,
+     "steering_share": 0.888,
+     "offset_cm": 0.0,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 11.883333333333333,
+     "path_cm": 91.10812616520327,
+     "turn_deg": 95.64233157213988,
+     "pulls": 2.25,
+     "steering_share": 0.713,
+     "offset_cm": 0.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 0.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 3000,
+    "active": {
+     "per_minute": 5.3999999999999995,
+     "steering_s": 9.04074074074074,
+     "path_cm": 49.93328644190722,
+     "turn_deg": 60.43643278899007,
+     "pulls": 1.4444444444444444,
+     "steering_share": 0.8136666666666666,
+     "offset_cm": 18.402285613172335,
+     "done": 18
+    },
+    "sparse": {
+     "per_minute": 2.6999999999999997,
+     "steering_s": 11.733333333333333,
+     "path_cm": 58.51014598989132,
+     "turn_deg": 43.9254707587474,
+     "pulls": 0.8888888888888888,
+     "steering_share": 0.528,
+     "offset_cm": 19.28593926180131,
+     "done": 9
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 20.74374718147952,
+     "done": 0
+    }
+   },
+   {
+    "step": 6000,
+    "active": {
+     "per_minute": 5.1,
+     "steering_s": 8.564705882352941,
+     "path_cm": 44.24691596292189,
+     "turn_deg": 57.89352457878401,
+     "pulls": 1.2941176470588236,
+     "steering_share": 0.728,
+     "offset_cm": 13.783780237823251,
+     "done": 17
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 7.716666666666666,
+     "path_cm": 38.13316709897519,
+     "turn_deg": 18.74861413706446,
+     "pulls": 0.6666666666666666,
+     "steering_share": 0.463,
+     "offset_cm": 13.369725402066068,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.6,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 19.02562880536739,
+     "done": 2
+    }
+   },
+   {
+    "step": 9000,
+    "active": {
+     "per_minute": 6.0,
+     "steering_s": 7.296666666666667,
+     "path_cm": 38.99790860478923,
+     "turn_deg": 47.6394192889742,
+     "pulls": 0.6,
+     "steering_share": 0.7296666666666667,
+     "offset_cm": 12.242148293148228,
+     "done": 20
+    },
+    "sparse": {
+     "per_minute": 3.0,
+     "steering_s": 8.0,
+     "path_cm": 40.87684386690725,
+     "turn_deg": 24.133912337971257,
+     "pulls": 0.9,
+     "steering_share": 0.4,
+     "offset_cm": 20.129671805348934,
+     "done": 10
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 18.97556123878348,
+     "done": 0
+    }
+   },
+   {
+    "step": 12000,
+    "active": {
+     "per_minute": 5.1,
+     "steering_s": 7.83921568627451,
+     "path_cm": 38.807705240606175,
+     "turn_deg": 43.865662730278665,
+     "pulls": 0.4117647058823529,
+     "steering_share": 0.6663333333333333,
+     "offset_cm": 14.746921405736229,
+     "done": 17
+    },
+    "sparse": {
+     "per_minute": 3.9,
+     "steering_s": 5.77948717948718,
+     "path_cm": 28.312683208491347,
+     "turn_deg": 21.931170239954117,
+     "pulls": 0.3076923076923077,
+     "steering_share": 0.37566666666666665,
+     "offset_cm": 14.776617313515564,
+     "done": 13
+    },
+    "off": {
+     "per_minute": 0.3,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 20.813773284767084,
+     "done": 1
+    }
+   }
+  ]
+ },
+ {
+  "name": "기본",
+  "seed": 0,
+  "curve": [
+   {
+    "step": 0,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 11.1,
+     "path_cm": 88.50050983593499,
+     "turn_deg": 102.40659633734289,
+     "pulls": 2.1875,
+     "steering_share": 0.888,
+     "offset_cm": 0.0,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 11.883333333333333,
+     "path_cm": 91.10812616520327,
+     "turn_deg": 95.64233157213988,
+     "pulls": 2.25,
+     "steering_share": 0.713,
+     "offset_cm": 0.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 0.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 3000,
+    "active": {
+     "per_minute": 4.5,
+     "steering_s": 10.19111111111111,
+     "path_cm": 54.019223001987775,
+     "turn_deg": 56.90070881443897,
+     "pulls": 2.066666666666667,
+     "steering_share": 0.7643333333333333,
+     "offset_cm": 16.118832637301157,
+     "done": 15
+    },
+    "sparse": {
+     "per_minute": 1.5,
+     "steering_s": 16.119999999999997,
+     "path_cm": 78.24710970545776,
+     "turn_deg": 45.055388494399,
+     "pulls": 1.4,
+     "steering_share": 0.403,
+     "offset_cm": 20.759117635450657,
+     "done": 5
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 21.06607800273828,
+     "done": 0
+    }
+   },
+   {
+    "step": 6000,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 8.608333333333333,
+     "path_cm": 46.101527985293046,
+     "turn_deg": 45.66257379398148,
+     "pulls": 1.6875,
+     "steering_share": 0.6886666666666666,
+     "offset_cm": 16.910591024142505,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.0,
+     "steering_s": 9.833333333333332,
+     "path_cm": 51.01011869715696,
+     "turn_deg": 25.641924456650305,
+     "pulls": 1.0,
+     "steering_share": 0.49166666666666664,
+     "offset_cm": 20.823719884146573,
+     "done": 10
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 20.264858471227573,
+     "done": 0
+    }
+   },
+   {
+    "step": 9000,
+    "active": {
+     "per_minute": 4.2,
+     "steering_s": 9.60952380952381,
+     "path_cm": 50.44186794357257,
+     "turn_deg": 52.54570558495761,
+     "pulls": 1.6428571428571428,
+     "steering_share": 0.6726666666666666,
+     "offset_cm": 13.426328286894023,
+     "done": 14
+    },
+    "sparse": {
+     "per_minute": 2.6999999999999997,
+     "steering_s": 8.170370370370371,
+     "path_cm": 36.80537253918793,
+     "turn_deg": 33.05646615497929,
+     "pulls": 0.3333333333333333,
+     "steering_share": 0.36766666666666664,
+     "offset_cm": 15.584356195910493,
+     "done": 9
+    },
+    "off": {
+     "per_minute": 0.3,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 21.808191110924348,
+     "done": 1
+    }
+   },
+   {
+    "step": 12000,
+    "active": {
+     "per_minute": 4.2,
+     "steering_s": 10.095238095238097,
+     "path_cm": 51.34256484309208,
+     "turn_deg": 46.29980175247629,
+     "pulls": 1.4285714285714286,
+     "steering_share": 0.7066666666666667,
+     "offset_cm": 16.10356543245769,
+     "done": 14
+    },
+    "sparse": {
+     "per_minute": 2.6999999999999997,
+     "steering_s": 9.081481481481482,
+     "path_cm": 42.11585843905393,
+     "turn_deg": 33.68238857521706,
+     "pulls": 0.3333333333333333,
+     "steering_share": 0.4086666666666667,
+     "offset_cm": 16.037307444739394,
+     "done": 9
+    },
+    "off": {
+     "per_minute": 0.3,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 20.550048592361097,
+     "done": 1
+    }
+   }
+  ]
+ },
+ {
+  "name": "모방 없음 (RL만)",
+  "seed": 0,
+  "curve": [
+   {
+    "step": 0,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 11.1,
+     "path_cm": 88.50050983593499,
+     "turn_deg": 102.40659633734289,
+     "pulls": 2.1875,
+     "steering_share": 0.888,
+     "offset_cm": 0.0,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 11.883333333333333,
+     "path_cm": 91.10812616520327,
+     "turn_deg": 95.64233157213988,
+     "pulls": 2.25,
+     "steering_share": 0.713,
+     "offset_cm": 0.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 0.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 3000,
+    "active": {
+     "per_minute": 4.2,
+     "steering_s": 13.761904761904761,
+     "path_cm": 98.2621786705704,
+     "turn_deg": 157.79728559677773,
+     "pulls": 2.357142857142857,
+     "steering_share": 0.9633333333333334,
+     "offset_cm": 20.88047729805986,
+     "done": 14
+    },
+    "sparse": {
+     "per_minute": 1.5,
+     "steering_s": 27.346666666666664,
+     "path_cm": 170.25605763534108,
+     "turn_deg": 350.20079876660367,
+     "pulls": 0.6,
+     "steering_share": 0.6836666666666666,
+     "offset_cm": 29.256254348191824,
+     "done": 5
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 15.941630446943932,
+     "done": 0
+    }
+   },
+   {
+    "step": 6000,
+    "active": {
+     "per_minute": 0.6,
+     "steering_s": 82.33333333333333,
+     "path_cm": 390.22397170544167,
+     "turn_deg": 786.3897177070293,
+     "pulls": 23.5,
+     "steering_share": 0.8233333333333334,
+     "offset_cm": 17.09827642453081,
+     "done": 2
+    },
+    "sparse": {
+     "per_minute": 0.3,
+     "steering_s": 144.93333333333334,
+     "path_cm": 692.9475896338811,
+     "turn_deg": 1482.9049500388894,
+     "pulls": 14.0,
+     "steering_share": 0.7246666666666667,
+     "offset_cm": 24.44308878209523,
+     "done": 1
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 20.66868747864682,
+     "done": 0
+    }
+   },
+   {
+    "step": 9000,
+    "active": {
+     "per_minute": 1.2,
+     "steering_s": 43.43333333333333,
+     "path_cm": 244.57002273119173,
+     "turn_deg": 447.05527635410186,
+     "pulls": 4.75,
+     "steering_share": 0.8686666666666667,
+     "offset_cm": 26.853303129597606,
+     "done": 4
+    },
+    "sparse": {
+     "per_minute": 0.8999999999999999,
+     "steering_s": 44.15555555555556,
+     "path_cm": 211.2673371855889,
+     "turn_deg": 508.55146090586396,
+     "pulls": 2.0,
+     "steering_share": 0.6623333333333333,
+     "offset_cm": 19.077017189362255,
+     "done": 3
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 19.708894623172128,
+     "done": 0
+    }
+   },
+   {
+    "step": 12000,
+    "active": {
+     "per_minute": 1.5,
+     "steering_s": 33.93333333333333,
+     "path_cm": 176.35704584954163,
+     "turn_deg": 450.76218045466624,
+     "pulls": 2.4,
+     "steering_share": 0.8483333333333334,
+     "offset_cm": 21.084340194617923,
+     "done": 5
+    },
+    "sparse": {
+     "per_minute": 0.0,
+     "steering_s": 95.66666666666667,
+     "path_cm": 390.1879770946377,
+     "turn_deg": 1583.5421998844738,
+     "pulls": 3.0,
+     "steering_share": 0.47833333333333333,
+     "offset_cm": 13.826015097856647,
+     "done": 0
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 22.16092349283499,
+     "done": 0
+    }
+   }
+  ]
+ },
+ {
+  "name": "누적 한도 5cm",
+  "seed": 0,
+  "curve": [
+   {
+    "step": 0,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 11.1,
+     "path_cm": 88.50050983593499,
+     "turn_deg": 102.40659633734289,
+     "pulls": 2.1875,
+     "steering_share": 0.888,
+     "offset_cm": 0.0,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 11.883333333333333,
+     "path_cm": 91.10812616520327,
+     "turn_deg": 95.64233157213988,
+     "pulls": 2.25,
+     "steering_share": 0.713,
+     "offset_cm": 0.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 0.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 3000,
+    "active": {
+     "per_minute": 3.0,
+     "steering_s": 15.293333333333333,
+     "path_cm": 97.77977564633122,
+     "turn_deg": 71.86463959044335,
+     "pulls": 4.4,
+     "steering_share": 0.7646666666666667,
+     "offset_cm": 5.0,
+     "done": 10
+    },
+    "sparse": {
+     "per_minute": 1.2,
+     "steering_s": 14.3,
+     "path_cm": 94.68858534757858,
+     "turn_deg": 56.49291677947088,
+     "pulls": 0.75,
+     "steering_share": 0.286,
+     "offset_cm": 5.0,
+     "done": 4
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 5.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 6000,
+    "active": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 11.783333333333333,
+     "path_cm": 79.01430711196359,
+     "turn_deg": 57.157670834948114,
+     "pulls": 2.3333333333333335,
+     "steering_share": 0.707,
+     "offset_cm": 5.0,
+     "done": 12
+    },
+    "sparse": {
+     "per_minute": 1.2,
+     "steering_s": 17.933333333333334,
+     "path_cm": 111.5997266346227,
+     "turn_deg": 30.84793320884754,
+     "pulls": 1.5,
+     "steering_share": 0.3586666666666667,
+     "offset_cm": 4.579228316465855,
+     "done": 4
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 5.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 9000,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 9.229166666666666,
+     "path_cm": 60.7515115930929,
+     "turn_deg": 45.07156877865882,
+     "pulls": 0.625,
+     "steering_share": 0.7383333333333333,
+     "offset_cm": 4.999999999999999,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 2.4,
+     "steering_s": 11.066666666666666,
+     "path_cm": 76.17619281461361,
+     "turn_deg": 35.067857279853506,
+     "pulls": 0.5,
+     "steering_share": 0.44266666666666665,
+     "offset_cm": 5.0,
+     "done": 8
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 5.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 12000,
+    "active": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 10.605555555555556,
+     "path_cm": 68.1589467170806,
+     "turn_deg": 33.24690396337706,
+     "pulls": 0.8333333333333334,
+     "steering_share": 0.6363333333333333,
+     "offset_cm": 4.809774896584192,
+     "done": 12
+    },
+    "sparse": {
+     "per_minute": 1.7999999999999998,
+     "steering_s": 11.166666666666666,
+     "path_cm": 80.3700793432506,
+     "turn_deg": 32.64414946544834,
+     "pulls": 1.0,
+     "steering_share": 0.335,
+     "offset_cm": 4.897103090780831,
+     "done": 6
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 5.0,
+     "done": 0
+    }
+   }
+  ]
+ },
+ {
+  "name": "사람 신호 추가",
+  "seed": 0,
+  "curve": [
+   {
+    "step": 0,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 11.1,
+     "path_cm": 88.50050983593499,
+     "turn_deg": 102.40659633734289,
+     "pulls": 2.1875,
+     "steering_share": 0.888,
+     "offset_cm": 0.0,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 11.883333333333333,
+     "path_cm": 91.10812616520327,
+     "turn_deg": 95.64233157213988,
+     "pulls": 2.25,
+     "steering_share": 0.713,
+     "offset_cm": 0.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 0.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 3000,
+    "active": {
+     "per_minute": 5.7,
+     "steering_s": 8.414035087719299,
+     "path_cm": 47.983676055634355,
+     "turn_deg": 33.73913082292758,
+     "pulls": 1.8421052631578947,
+     "steering_share": 0.7993333333333333,
+     "offset_cm": 9.807135214762738,
+     "done": 19
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 10.011111111111111,
+     "path_cm": 55.02524771740271,
+     "turn_deg": 37.49690997519839,
+     "pulls": 1.9166666666666667,
+     "steering_share": 0.6006666666666667,
+     "offset_cm": 10.675117146187551,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 16.39084084238134,
+     "done": 0
+    }
+   },
+   {
+    "step": 6000,
+    "active": {
+     "per_minute": 5.1,
+     "steering_s": 7.737254901960784,
+     "path_cm": 39.425323882983996,
+     "turn_deg": 42.66325346272055,
+     "pulls": 1.411764705882353,
+     "steering_share": 0.6576666666666666,
+     "offset_cm": 12.427582601815827,
+     "done": 17
+    },
+    "sparse": {
+     "per_minute": 3.0,
+     "steering_s": 7.859999999999999,
+     "path_cm": 39.531248160568715,
+     "turn_deg": 29.08165829064456,
+     "pulls": 2.0,
+     "steering_share": 0.393,
+     "offset_cm": 15.208768031526882,
+     "done": 10
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 16.656425026146827,
+     "done": 0
+    }
+   },
+   {
+    "step": 9000,
+    "active": {
+     "per_minute": 5.3999999999999995,
+     "steering_s": 6.866666666666666,
+     "path_cm": 35.44700423545398,
+     "turn_deg": 40.35154855911155,
+     "pulls": 0.8888888888888888,
+     "steering_share": 0.618,
+     "offset_cm": 12.89142232357127,
+     "done": 18
+    },
+    "sparse": {
+     "per_minute": 3.3,
+     "steering_s": 7.624242424242424,
+     "path_cm": 37.90121012761427,
+     "turn_deg": 26.731988547359343,
+     "pulls": 0.8181818181818182,
+     "steering_share": 0.41933333333333334,
+     "offset_cm": 11.571153170931012,
+     "done": 11
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 16.41444016241187,
+     "done": 0
+    }
+   },
+   {
+    "step": 12000,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 6.691666666666666,
+     "path_cm": 36.20779034886979,
+     "turn_deg": 33.73605753455485,
+     "pulls": 0.625,
+     "steering_share": 0.5353333333333333,
+     "offset_cm": 11.37408110622001,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.0,
+     "steering_s": 6.866666666666667,
+     "path_cm": 35.44152798494732,
+     "turn_deg": 26.585397795565,
+     "pulls": 0.3,
+     "steering_share": 0.3433333333333333,
+     "offset_cm": 11.517890567150731,
+     "done": 10
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 19.08697593438116,
+     "done": 0
+    }
+   }
+  ]
+ },
+ {
+  "name": "이동 비용 없음",
+  "seed": 1,
+  "curve": [
+   {
+    "step": 0,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 11.1,
+     "path_cm": 88.50050983593499,
+     "turn_deg": 102.40659633734289,
+     "pulls": 2.1875,
+     "steering_share": 0.888,
+     "offset_cm": 0.0,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 11.883333333333333,
+     "path_cm": 91.10812616520327,
+     "turn_deg": 95.64233157213988,
+     "pulls": 2.25,
+     "steering_share": 0.713,
+     "offset_cm": 0.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 0.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 3000,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 10.55,
+     "path_cm": 54.07270583276947,
+     "turn_deg": 97.50505345142194,
+     "pulls": 1.5625,
+     "steering_share": 0.844,
+     "offset_cm": 14.357087750775555,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 1.7999999999999998,
+     "steering_s": 15.744444444444445,
+     "path_cm": 71.56935475477935,
+     "turn_deg": 106.12934043704826,
+     "pulls": 2.5,
+     "steering_share": 0.4723333333333333,
+     "offset_cm": 22.40967131205638,
+     "done": 6
+    },
+    "off": {
+     "per_minute": 0.3,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 20.79579593333269,
+     "done": 1
+    }
+   },
+   {
+    "step": 6000,
+    "active": {
+     "per_minute": 4.2,
+     "steering_s": 9.533333333333333,
+     "path_cm": 48.40898958936557,
+     "turn_deg": 45.239256939706294,
+     "pulls": 1.4285714285714286,
+     "steering_share": 0.6673333333333333,
+     "offset_cm": 13.492902030896985,
+     "done": 14
+    },
+    "sparse": {
+     "per_minute": 1.5,
+     "steering_s": 23.506666666666668,
+     "path_cm": 104.12620520713804,
+     "turn_deg": 116.59373899965985,
+     "pulls": 0.8,
+     "steering_share": 0.5876666666666667,
+     "offset_cm": 21.61567870824621,
+     "done": 5
+    },
+    "off": {
+     "per_minute": 0.3,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 20.82179672417077,
+     "done": 1
+    }
+   },
+   {
+    "step": 9000,
+    "active": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 10.0,
+     "path_cm": 51.717129694599386,
+     "turn_deg": 52.150111208702334,
+     "pulls": 1.5833333333333333,
+     "steering_share": 0.6,
+     "offset_cm": 14.091862027262941,
+     "done": 12
+    },
+    "sparse": {
+     "per_minute": 2.4,
+     "steering_s": 8.275,
+     "path_cm": 36.91176230929583,
+     "turn_deg": 40.65357886212317,
+     "pulls": 0.375,
+     "steering_share": 0.331,
+     "offset_cm": 16.613832266726735,
+     "done": 8
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 18.58552364561898,
+     "done": 0
+    }
+   },
+   {
+    "step": 12000,
+    "active": {
+     "per_minute": 1.5,
+     "steering_s": 13.613333333333333,
+     "path_cm": 72.67576735011703,
+     "turn_deg": 46.824685291391226,
+     "pulls": 3.0,
+     "steering_share": 0.3403333333333333,
+     "offset_cm": 15.747456123708204,
+     "done": 5
+    },
+    "sparse": {
+     "per_minute": 1.5,
+     "steering_s": 6.933333333333333,
+     "path_cm": 36.867915794372166,
+     "turn_deg": 21.711098082756653,
+     "pulls": 0.6,
+     "steering_share": 0.17333333333333334,
+     "offset_cm": 13.836534278543322,
+     "done": 5
+    },
+    "off": {
+     "per_minute": 0.8999999999999999,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 21.368350201221485,
+     "done": 3
+    }
+   }
+  ]
+ },
+ {
+  "name": "기억 0.33초",
+  "seed": 0,
+  "curve": [
+   {
+    "step": 0,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 11.1,
+     "path_cm": 88.50050983593499,
+     "turn_deg": 102.40659633734289,
+     "pulls": 2.1875,
+     "steering_share": 0.888,
+     "offset_cm": 0.0,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 11.883333333333333,
+     "path_cm": 91.10812616520327,
+     "turn_deg": 95.64233157213988,
+     "pulls": 2.25,
+     "steering_share": 0.713,
+     "offset_cm": 0.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 0.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 3000,
+    "active": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 14.488888888888889,
+     "path_cm": 73.20858036803183,
+     "turn_deg": 79.37777612007714,
+     "pulls": 1.9166666666666667,
+     "steering_share": 0.8693333333333333,
+     "offset_cm": 17.527679589463936,
+     "done": 12
+    },
+    "sparse": {
+     "per_minute": 1.5,
+     "steering_s": 16.546666666666667,
+     "path_cm": 88.7519637012135,
+     "turn_deg": 53.00905591752938,
+     "pulls": 0.4,
+     "steering_share": 0.4136666666666667,
+     "offset_cm": 18.291840211143402,
+     "done": 5
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 18.375157842853614,
+     "done": 0
+    }
+   },
+   {
+    "step": 6000,
+    "active": {
+     "per_minute": 3.3,
+     "steering_s": 10.787878787878789,
+     "path_cm": 59.47108570198595,
+     "turn_deg": 51.53575354939637,
+     "pulls": 2.0,
+     "steering_share": 0.5933333333333334,
+     "offset_cm": 20.305590551279604,
+     "done": 11
+    },
+    "sparse": {
+     "per_minute": 1.7999999999999998,
+     "steering_s": 15.166666666666666,
+     "path_cm": 70.17323631180948,
+     "turn_deg": 53.42790278093261,
+     "pulls": 0.8333333333333334,
+     "steering_share": 0.455,
+     "offset_cm": 14.682241380543203,
+     "done": 6
+    },
+    "off": {
+     "per_minute": 0.3,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 23.372122241359616,
+     "done": 1
+    }
+   },
+   {
+    "step": 9000,
+    "active": {
+     "per_minute": 3.3,
+     "steering_s": 10.036363636363637,
+     "path_cm": 51.68558643437189,
+     "turn_deg": 48.790018357647114,
+     "pulls": 1.0,
+     "steering_share": 0.552,
+     "offset_cm": 10.26586412911023,
+     "done": 11
+    },
+    "sparse": {
+     "per_minute": 1.7999999999999998,
+     "steering_s": 9.144444444444444,
+     "path_cm": 42.807629076758666,
+     "turn_deg": 31.574512875313733,
+     "pulls": 0.6666666666666666,
+     "steering_share": 0.2743333333333333,
+     "offset_cm": 17.971100163200777,
+     "done": 6
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 20.847693566430873,
+     "done": 0
+    }
+   },
+   {
+    "step": 12000,
+    "active": {
+     "per_minute": 2.6999999999999997,
+     "steering_s": 10.362962962962962,
+     "path_cm": 58.52455495054989,
+     "turn_deg": 41.49850559204126,
+     "pulls": 0.7777777777777778,
+     "steering_share": 0.4663333333333333,
+     "offset_cm": 11.840531019702029,
+     "done": 9
+    },
+    "sparse": {
+     "per_minute": 3.0,
+     "steering_s": 6.246666666666667,
+     "path_cm": 35.76647213590758,
+     "turn_deg": 18.423877428844747,
+     "pulls": 0.4,
+     "steering_share": 0.31233333333333335,
+     "offset_cm": 16.089711941283515,
+     "done": 10
+    },
+    "off": {
+     "per_minute": 0.8999999999999999,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 19.821990511877768,
+     "done": 3
+    }
+   }
+  ]
+ },
+ {
+  "name": "기억 0.33초",
+  "seed": 1,
+  "curve": [
+   {
+    "step": 0,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 11.1,
+     "path_cm": 88.50050983593499,
+     "turn_deg": 102.40659633734289,
+     "pulls": 2.1875,
+     "steering_share": 0.888,
+     "offset_cm": 0.0,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 11.883333333333333,
+     "path_cm": 91.10812616520327,
+     "turn_deg": 95.64233157213988,
+     "pulls": 2.25,
+     "steering_share": 0.713,
+     "offset_cm": 0.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 0.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 3000,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 9.6125,
+     "path_cm": 51.13790001846946,
+     "turn_deg": 63.06086447988347,
+     "pulls": 1.5625,
+     "steering_share": 0.769,
+     "offset_cm": 16.52514873525381,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 1.7999999999999998,
+     "steering_s": 13.333333333333334,
+     "path_cm": 69.35551602029572,
+     "turn_deg": 38.27761308119797,
+     "pulls": 1.0,
+     "steering_share": 0.4,
+     "offset_cm": 17.78559359339219,
+     "done": 6
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 23.007862694172392,
+     "done": 0
+    }
+   },
+   {
+    "step": 6000,
+    "active": {
+     "per_minute": 2.6999999999999997,
+     "steering_s": 13.703703703703702,
+     "path_cm": 65.90058246051711,
+     "turn_deg": 47.28968982868352,
+     "pulls": 1.7777777777777777,
+     "steering_share": 0.6166666666666667,
+     "offset_cm": 17.49783834614331,
+     "done": 9
+    },
+    "sparse": {
+     "per_minute": 1.2,
+     "steering_s": 17.6,
+     "path_cm": 92.67703346281483,
+     "turn_deg": 47.08250936031596,
+     "pulls": 3.5,
+     "steering_share": 0.352,
+     "offset_cm": 17.52536263104882,
+     "done": 4
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 20.536731250560077,
+     "done": 0
+    }
+   },
+   {
+    "step": 9000,
+    "active": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 10.977777777777776,
+     "path_cm": 54.998870180009966,
+     "turn_deg": 51.519732619627035,
+     "pulls": 0.8333333333333334,
+     "steering_share": 0.6586666666666666,
+     "offset_cm": 18.105697322696436,
+     "done": 12
+    },
+    "sparse": {
+     "per_minute": 0.6,
+     "steering_s": 18.666666666666668,
+     "path_cm": 87.85925156323114,
+     "turn_deg": 31.26281462207673,
+     "pulls": 0.0,
+     "steering_share": 0.18666666666666668,
+     "offset_cm": 14.024029970452503,
+     "done": 2
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 21.192079756885896,
+     "done": 0
+    }
+   },
+   {
+    "step": 12000,
+    "active": {
+     "per_minute": 2.6999999999999997,
+     "steering_s": 11.525925925925925,
+     "path_cm": 62.18989483650903,
+     "turn_deg": 33.49108189294532,
+     "pulls": 0.8888888888888888,
+     "steering_share": 0.5186666666666667,
+     "offset_cm": 16.44801234485838,
+     "done": 9
+    },
+    "sparse": {
+     "per_minute": 2.4,
+     "steering_s": 6.616666666666666,
+     "path_cm": 33.780074292523146,
+     "turn_deg": 21.0468390182532,
+     "pulls": 0.375,
+     "steering_share": 0.26466666666666666,
+     "offset_cm": 11.141728573574236,
+     "done": 8
+    },
+    "off": {
+     "per_minute": 0.3,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 21.548733219025557,
+     "done": 1
+    }
+   }
+  ]
+ },
+ {
+  "name": "사람 신호 추가",
+  "seed": 1,
+  "curve": [
+   {
+    "step": 0,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 11.1,
+     "path_cm": 88.50050983593499,
+     "turn_deg": 102.40659633734289,
+     "pulls": 2.1875,
+     "steering_share": 0.888,
+     "offset_cm": 0.0,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 11.883333333333333,
+     "path_cm": 91.10812616520327,
+     "turn_deg": 95.64233157213988,
+     "pulls": 2.25,
+     "steering_share": 0.713,
+     "offset_cm": 0.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 0.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 3000,
+    "active": {
+     "per_minute": 5.3999999999999995,
+     "steering_s": 9.262962962962963,
+     "path_cm": 51.34290741083733,
+     "turn_deg": 48.814291816241784,
+     "pulls": 1.5555555555555556,
+     "steering_share": 0.8336666666666667,
+     "offset_cm": 9.471379221941875,
+     "done": 18
+    },
+    "sparse": {
+     "per_minute": 1.7999999999999998,
+     "steering_s": 16.044444444444444,
+     "path_cm": 77.85353575903211,
+     "turn_deg": 91.64982849010056,
+     "pulls": 1.1666666666666667,
+     "steering_share": 0.48133333333333334,
+     "offset_cm": 11.631327069207972,
+     "done": 6
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 19.147271928062658,
+     "done": 0
+    }
+   },
+   {
+    "step": 6000,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 9.2125,
+     "path_cm": 45.627031603549206,
+     "turn_deg": 46.83889759572627,
+     "pulls": 1.6875,
+     "steering_share": 0.737,
+     "offset_cm": 11.483553948633093,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.3,
+     "steering_s": 7.775757575757575,
+     "path_cm": 40.21339645016084,
+     "turn_deg": 25.712607370775206,
+     "pulls": 1.0909090909090908,
+     "steering_share": 0.42766666666666664,
+     "offset_cm": 15.129762883179124,
+     "done": 11
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 18.585617165993373,
+     "done": 0
+    }
+   },
+   {
+    "step": 9000,
+    "active": {
+     "per_minute": 5.7,
+     "steering_s": 7.512280701754385,
+     "path_cm": 39.27914391354157,
+     "turn_deg": 38.799339091120906,
+     "pulls": 1.105263157894737,
+     "steering_share": 0.7136666666666667,
+     "offset_cm": 11.639620990534002,
+     "done": 19
+    },
+    "sparse": {
+     "per_minute": 3.0,
+     "steering_s": 9.14,
+     "path_cm": 47.70927901849187,
+     "turn_deg": 33.01533005929262,
+     "pulls": 1.3,
+     "steering_share": 0.457,
+     "offset_cm": 16.106863043831847,
+     "done": 10
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 20.119138714777325,
+     "done": 0
+    }
+   },
+   {
+    "step": 12000,
+    "active": {
+     "per_minute": 5.7,
+     "steering_s": 6.673684210526315,
+     "path_cm": 33.81188372004721,
+     "turn_deg": 28.748905802571873,
+     "pulls": 1.0,
+     "steering_share": 0.634,
+     "offset_cm": 12.029762364147132,
+     "done": 19
+    },
+    "sparse": {
+     "per_minute": 3.9,
+     "steering_s": 6.728205128205128,
+     "path_cm": 33.93580219670636,
+     "turn_deg": 23.190241029189792,
+     "pulls": 0.5384615384615384,
+     "steering_share": 0.43733333333333335,
+     "offset_cm": 15.674586819662146,
+     "done": 13
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 18.799451764334673,
+     "done": 0
+    }
+   }
+  ]
+ },
+ {
+  "name": "이동 비용 없음",
+  "seed": 0,
+  "curve": [
+   {
+    "step": 0,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 11.1,
+     "path_cm": 88.50050983593499,
+     "turn_deg": 102.40659633734289,
+     "pulls": 2.1875,
+     "steering_share": 0.888,
+     "offset_cm": 0.0,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 11.883333333333333,
+     "path_cm": 91.10812616520327,
+     "turn_deg": 95.64233157213988,
+     "pulls": 2.25,
+     "steering_share": 0.713,
+     "offset_cm": 0.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 0.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 3000,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 9.5,
+     "path_cm": 51.30253159468213,
+     "turn_deg": 64.44386601708838,
+     "pulls": 2.0625,
+     "steering_share": 0.76,
+     "offset_cm": 13.153660742887194,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 2.4,
+     "steering_s": 11.758333333333333,
+     "path_cm": 62.6287221004367,
+     "turn_deg": 41.29606498747525,
+     "pulls": 2.625,
+     "steering_share": 0.4703333333333333,
+     "offset_cm": 23.281153234936564,
+     "done": 8
+    },
+    "off": {
+     "per_minute": 0.3,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 21.84371992201796,
+     "done": 1
+    }
+   },
+   {
+    "step": 6000,
+    "active": {
+     "per_minute": 5.7,
+     "steering_s": 7.540350877192983,
+     "path_cm": 40.920993159243245,
+     "turn_deg": 43.2570589391001,
+     "pulls": 1.263157894736842,
+     "steering_share": 0.7163333333333334,
+     "offset_cm": 17.354552281293405,
+     "done": 19
+    },
+    "sparse": {
+     "per_minute": 2.1,
+     "steering_s": 9.761904761904761,
+     "path_cm": 48.71121196166842,
+     "turn_deg": 46.991854306669744,
+     "pulls": 1.8571428571428572,
+     "steering_share": 0.3416666666666667,
+     "offset_cm": 14.48730621407463,
+     "done": 7
+    },
+    "off": {
+     "per_minute": 0.6,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 18.93585089663016,
+     "done": 2
+    }
+   },
+   {
+    "step": 9000,
+    "active": {
+     "per_minute": 4.5,
+     "steering_s": 9.071111111111112,
+     "path_cm": 47.511760184115786,
+     "turn_deg": 43.60839132057834,
+     "pulls": 1.2666666666666666,
+     "steering_share": 0.6803333333333333,
+     "offset_cm": 12.749818998837897,
+     "done": 15
+    },
+    "sparse": {
+     "per_minute": 4.5,
+     "steering_s": 6.368888888888889,
+     "path_cm": 34.85043524913811,
+     "turn_deg": 9.889911617864641,
+     "pulls": 0.26666666666666666,
+     "steering_share": 0.4776666666666667,
+     "offset_cm": 15.96407693290377,
+     "done": 15
+    },
+    "off": {
+     "per_minute": 0.3,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 17.731829064942406,
+     "done": 1
+    }
+   },
+   {
+    "step": 12000,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 8.695833333333333,
+     "path_cm": 46.80924997079672,
+     "turn_deg": 35.027692008912744,
+     "pulls": 1.3125,
+     "steering_share": 0.6956666666666667,
+     "offset_cm": 16.759167652177833,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 4.5,
+     "steering_s": 6.604444444444444,
+     "path_cm": 36.06441317733999,
+     "turn_deg": 22.430997875920298,
+     "pulls": 0.26666666666666666,
+     "steering_share": 0.49533333333333335,
+     "offset_cm": 17.947460043998785,
+     "done": 15
+    },
+    "off": {
+     "per_minute": 0.3,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 20.15846856774336,
+     "done": 1
+    }
+   }
+  ]
+ },
+ {
+  "name": "모방 없음 (RL만)",
+  "seed": 1,
+  "curve": [
+   {
+    "step": 0,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 11.1,
+     "path_cm": 88.50050983593499,
+     "turn_deg": 102.40659633734289,
+     "pulls": 2.1875,
+     "steering_share": 0.888,
+     "offset_cm": 0.0,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 11.883333333333333,
+     "path_cm": 91.10812616520327,
+     "turn_deg": 95.64233157213988,
+     "pulls": 2.25,
+     "steering_share": 0.713,
+     "offset_cm": 0.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 0.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 3000,
+    "active": {
+     "per_minute": 2.6999999999999997,
+     "steering_s": 21.08888888888889,
+     "path_cm": 126.1794783874442,
+     "turn_deg": 260.0047031376179,
+     "pulls": 4.444444444444445,
+     "steering_share": 0.949,
+     "offset_cm": 18.724626908877525,
+     "done": 9
+    },
+    "sparse": {
+     "per_minute": 1.7999999999999998,
+     "steering_s": 24.844444444444445,
+     "path_cm": 136.56480054611936,
+     "turn_deg": 303.7941781113437,
+     "pulls": 1.8333333333333333,
+     "steering_share": 0.7453333333333333,
+     "offset_cm": 13.232137879076333,
+     "done": 6
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 14.353926377059286,
+     "done": 0
+    }
+   },
+   {
+    "step": 6000,
+    "active": {
+     "per_minute": 2.4,
+     "steering_s": 22.866666666666667,
+     "path_cm": 142.2430862501335,
+     "turn_deg": 225.46254009164358,
+     "pulls": 3.625,
+     "steering_share": 0.9146666666666666,
+     "offset_cm": 29.22745463667551,
+     "done": 8
+    },
+    "sparse": {
+     "per_minute": 1.2,
+     "steering_s": 38.61666666666667,
+     "path_cm": 203.9279228034678,
+     "turn_deg": 425.73660928884215,
+     "pulls": 1.25,
+     "steering_share": 0.7723333333333333,
+     "offset_cm": 30.31447010954348,
+     "done": 4
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 18.46732935822855,
+     "done": 0
+    }
+   },
+   {
+    "step": 9000,
+    "active": {
+     "per_minute": 0.8999999999999999,
+     "steering_s": 57.199999999999996,
+     "path_cm": 270.6586569534264,
+     "turn_deg": 664.051683187214,
+     "pulls": 4.333333333333333,
+     "steering_share": 0.858,
+     "offset_cm": 38.052857203763466,
+     "done": 3
+    },
+    "sparse": {
+     "per_minute": 0.3,
+     "steering_s": 127.4,
+     "path_cm": 514.8711327089467,
+     "turn_deg": 1284.5717747559574,
+     "pulls": 2.0,
+     "steering_share": 0.637,
+     "offset_cm": 23.345818750033693,
+     "done": 1
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 21.425998154784136,
+     "done": 0
+    }
+   },
+   {
+    "step": 12000,
+    "active": {
+     "per_minute": 2.1,
+     "steering_s": 24.438095238095237,
+     "path_cm": 125.89282402342162,
+     "turn_deg": 280.30449683881153,
+     "pulls": 4.285714285714286,
+     "steering_share": 0.8553333333333333,
+     "offset_cm": 24.13711446102163,
+     "done": 7
+    },
+    "sparse": {
+     "per_minute": 0.3,
+     "steering_s": 118.0,
+     "path_cm": 416.0217133102906,
+     "turn_deg": 1618.6517432794508,
+     "pulls": 3.0,
+     "steering_share": 0.59,
+     "offset_cm": 20.880045601869963,
+     "done": 1
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 18.677665051177513,
+     "done": 0
+    }
+   }
+  ]
+ },
+ {
+  "name": "사람 신호 + 가리기",
+  "seed": 0,
+  "curve": [
+   {
+    "step": 0,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 11.1,
+     "path_cm": 88.50050983593499,
+     "turn_deg": 102.40659633734289,
+     "pulls": 2.1875,
+     "steering_share": 0.888,
+     "offset_cm": 0.0,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 11.883333333333333,
+     "path_cm": 91.10812616520327,
+     "turn_deg": 95.64233157213988,
+     "pulls": 2.25,
+     "steering_share": 0.713,
+     "offset_cm": 0.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 0.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 3000,
+    "active": {
+     "per_minute": 5.1,
+     "steering_s": 9.219607843137254,
+     "path_cm": 48.34197701238448,
+     "turn_deg": 51.14969234336211,
+     "pulls": 1.411764705882353,
+     "steering_share": 0.7836666666666666,
+     "offset_cm": 13.021204894942729,
+     "done": 17
+    },
+    "sparse": {
+     "per_minute": 1.7999999999999998,
+     "steering_s": 14.144444444444444,
+     "path_cm": 63.224007216447056,
+     "turn_deg": 68.95335979552036,
+     "pulls": 0.6666666666666666,
+     "steering_share": 0.42433333333333334,
+     "offset_cm": 18.7042007048409,
+     "done": 6
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 16.20229101550526,
+     "done": 0
+    }
+   },
+   {
+    "step": 6000,
+    "active": {
+     "per_minute": 5.3999999999999995,
+     "steering_s": 8.085185185185185,
+     "path_cm": 42.521607189406275,
+     "turn_deg": 43.236516397784726,
+     "pulls": 1.1111111111111112,
+     "steering_share": 0.7276666666666667,
+     "offset_cm": 15.56903372916622,
+     "done": 18
+    },
+    "sparse": {
+     "per_minute": 2.1,
+     "steering_s": 10.047619047619047,
+     "path_cm": 46.27671371158163,
+     "turn_deg": 42.96176677871665,
+     "pulls": 0.7142857142857143,
+     "steering_share": 0.3516666666666667,
+     "offset_cm": 14.800527218475478,
+     "done": 7
+    },
+    "off": {
+     "per_minute": 0.3,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 20.907382815798968,
+     "done": 1
+    }
+   },
+   {
+    "step": 9000,
+    "active": {
+     "per_minute": 3.9,
+     "steering_s": 9.312820512820512,
+     "path_cm": 46.992916999095556,
+     "turn_deg": 44.74985999297697,
+     "pulls": 1.0,
+     "steering_share": 0.6053333333333333,
+     "offset_cm": 14.032837768581603,
+     "done": 13
+    },
+    "sparse": {
+     "per_minute": 2.4,
+     "steering_s": 7.983333333333333,
+     "path_cm": 41.128159312994924,
+     "turn_deg": 16.51119827163974,
+     "pulls": 0.25,
+     "steering_share": 0.31933333333333336,
+     "offset_cm": 14.8790123492901,
+     "done": 8
+    },
+    "off": {
+     "per_minute": 0.6,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 21.927232189888887,
+     "done": 2
+    }
+   },
+   {
+    "step": 12000,
+    "active": {
+     "per_minute": 5.1,
+     "steering_s": 8.07843137254902,
+     "path_cm": 40.398395948453334,
+     "turn_deg": 40.73059914046363,
+     "pulls": 1.0,
+     "steering_share": 0.6866666666666666,
+     "offset_cm": 14.18179875508285,
+     "done": 17
+    },
+    "sparse": {
+     "per_minute": 4.8,
+     "steering_s": 5.154166666666667,
+     "path_cm": 28.31742128448962,
+     "turn_deg": 12.76480656003972,
+     "pulls": 0.1875,
+     "steering_share": 0.41233333333333333,
+     "offset_cm": 12.272443626522254,
+     "done": 16
+    },
+    "off": {
+     "per_minute": 0.8999999999999999,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 18.493511540209674,
+     "done": 3
+    }
+   }
+  ]
+ },
+ {
+  "name": "사람 신호 + 가리기",
+  "seed": 1,
+  "curve": [
+   {
+    "step": 0,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 11.1,
+     "path_cm": 88.50050983593499,
+     "turn_deg": 102.40659633734289,
+     "pulls": 2.1875,
+     "steering_share": 0.888,
+     "offset_cm": 0.0,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.5999999999999996,
+     "steering_s": 11.883333333333333,
+     "path_cm": 91.10812616520327,
+     "turn_deg": 95.64233157213988,
+     "pulls": 2.25,
+     "steering_share": 0.713,
+     "offset_cm": 0.0,
+     "done": 12
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 0.0,
+     "done": 0
+    }
+   },
+   {
+    "step": 3000,
+    "active": {
+     "per_minute": 5.3999999999999995,
+     "steering_s": 8.792592592592593,
+     "path_cm": 48.03473209305075,
+     "turn_deg": 65.09427802608344,
+     "pulls": 0.9444444444444444,
+     "steering_share": 0.7913333333333333,
+     "offset_cm": 13.758875594518136,
+     "done": 18
+    },
+    "sparse": {
+     "per_minute": 1.2,
+     "steering_s": 25.0,
+     "path_cm": 111.28406805537891,
+     "turn_deg": 148.99789151176026,
+     "pulls": 1.5,
+     "steering_share": 0.5,
+     "offset_cm": 18.865102625550218,
+     "done": 4
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 21.584718804255093,
+     "done": 0
+    }
+   },
+   {
+    "step": 6000,
+    "active": {
+     "per_minute": 4.5,
+     "steering_s": 9.28,
+     "path_cm": 46.70920064632343,
+     "turn_deg": 50.731926587828674,
+     "pulls": 1.8666666666666667,
+     "steering_share": 0.696,
+     "offset_cm": 14.01375619083311,
+     "done": 15
+    },
+    "sparse": {
+     "per_minute": 1.7999999999999998,
+     "steering_s": 14.71111111111111,
+     "path_cm": 72.71202641223088,
+     "turn_deg": 36.78744709461919,
+     "pulls": 2.0,
+     "steering_share": 0.44133333333333336,
+     "offset_cm": 18.423082150241,
+     "done": 6
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 17.09871729980135,
+     "done": 0
+    }
+   },
+   {
+    "step": 9000,
+    "active": {
+     "per_minute": 5.1,
+     "steering_s": 7.929411764705883,
+     "path_cm": 40.27968023035592,
+     "turn_deg": 40.759972608808035,
+     "pulls": 1.4705882352941178,
+     "steering_share": 0.674,
+     "offset_cm": 11.63761205741762,
+     "done": 17
+    },
+    "sparse": {
+     "per_minute": 2.6999999999999997,
+     "steering_s": 9.437037037037037,
+     "path_cm": 49.05007585862862,
+     "turn_deg": 18.688344977459494,
+     "pulls": 1.5555555555555556,
+     "steering_share": 0.4246666666666667,
+     "offset_cm": 17.865948952513094,
+     "done": 9
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 17.577759085279734,
+     "done": 0
+    }
+   },
+   {
+    "step": 12000,
+    "active": {
+     "per_minute": 4.8,
+     "steering_s": 7.966666666666667,
+     "path_cm": 39.480731121629084,
+     "turn_deg": 40.82509718259145,
+     "pulls": 1.6875,
+     "steering_share": 0.6373333333333333,
+     "offset_cm": 12.491823193794502,
+     "done": 16
+    },
+    "sparse": {
+     "per_minute": 3.3,
+     "steering_s": 6.945454545454546,
+     "path_cm": 34.881063351383936,
+     "turn_deg": 13.926460337945418,
+     "pulls": 1.0909090909090908,
+     "steering_share": 0.382,
+     "offset_cm": 14.18910319239679,
+     "done": 11
+    },
+    "off": {
+     "per_minute": 0.0,
+     "steering_s": 0.0,
+     "path_cm": 0.0,
+     "turn_deg": 0.0,
+     "pulls": 0.0,
+     "steering_share": 0.0,
+     "offset_cm": 19.949466600848492,
+     "done": 0
+    }
+   }
+  ]
+ }
+]

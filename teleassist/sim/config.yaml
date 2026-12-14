@@ -1,0 +1,23 @@
+# 컵을 집어 접시 위로 옮기는 가상 작업. ./run.sh 사용법은 README.md
+
+steps: 27000            # 학습할 조종 길이 (15 Hz, 900 step = 1분)
+eval_every: 2700        # 이 간격마다 노이즈 없이 2분 평가
+seeds: [0, 1]
+workers: 14             # compare에서 동시에 돌릴 프로세스 수
+
+base:                   # 기본 설정. compare는 여기서 한 가지씩만 바꿔 비교
+  max_offset: none      # 누적 한도: none 또는 [m, 도]
+  move_cost: 0.1        # 요청한 이동량에 매기는 비용
+  imitation: 1.0        # 실제 이동(사람 + residual)을 따라 하는 loss의 크기. 0이면 끔
+  rl: true              # false면 모방만
+  history_s: 2.0        # 실제 액션을 기억하는 시간: 2.0 또는 0.33
+  human_input: none     # 사람 신호 입력: none, always, masked(학습 때 절반을 가림)
+
+variants:
+  기본: {}
+  누적 한도 5cm: {max_offset: [0.05, 20]}
+  이동 비용 없음: {move_cost: 0.0}
+  RL 없음 (모방만): {rl: false}
+  기억 0.33초: {history_s: 0.33}
+  사람 신호 추가: {human_input: always}
+  사람 신호 + 가리기: {human_input: masked}

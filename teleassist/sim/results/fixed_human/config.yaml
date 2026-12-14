@@ -1,0 +1,31 @@
+steps: 12000
+eval_every: 3000
+seeds:
+- 0
+- 1
+workers: 14
+base:
+  max_offset: none
+  move_cost: 0.1
+  imitation: 1.0
+  rl: true
+  history_s: 2.0
+  human_input: none
+variants:
+  기본: {}
+  누적 한도 5cm:
+    max_offset:
+    - 0.05
+    - 20
+  이동 비용 없음:
+    move_cost: 0.0
+  모방 없음 (RL만):
+    imitation: 0.0
+  RL 없음 (모방만):
+    rl: false
+  기억 0.33초:
+    history_s: 0.33
+  사람 신호 추가:
+    human_input: always
+  사람 신호 + 가리기:
+    human_input: masked
