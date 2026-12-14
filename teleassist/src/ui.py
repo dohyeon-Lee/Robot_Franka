@@ -160,8 +160,8 @@ class Window:
         title, guide = GUIDE[self.phase]
         self.title.configure(text=title, foreground=GOOD[1] if self.phase == "following" else TEXT)
         self.guide.configure(text=guide)
-        notice = self.session / "notice.txt"
-        self.notice.configure(text=notice.read_text() if notice.is_file() else "")
+        notices = [self.session / name for name in ("notice.txt", "learner.txt")]
+        self.notice.configure(text="\n".join(path.read_text() for path in notices if path.is_file()))
         self.error.configure(text=launcher.get("error") or flow.get("error", ""))
         if self.phase == "preparing":
             self.exit_button.configure(state="disabled")

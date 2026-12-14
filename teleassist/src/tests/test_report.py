@@ -9,7 +9,7 @@ import numpy as np
 
 from kinematics import FrankaArm
 from probe import STILL_S, schedule
-from report import probe_moves, save_report, stillest_window, tracking
+from report import learning_summary, probe_moves, save_report, steering_per_grasp, stillest_window, tracking
 
 
 class ReportTests(unittest.TestCase):
@@ -23,6 +23,26 @@ class ReportTests(unittest.TestCase):
         result = tracking(applied, {"t": state_t, "joints": joints})
         self.assertAlmostEqual(result["delay_ms"], 120, delta=1)
         self.assertLess(result["error_rad"].max(), 1e-3)
+
+    def test_steering_is_counted_between_grasps(self):
+        gripper, motion = np.zeros((1200, 1)), np.zeros((1200, 3))
+        for number in range(8):                       # A grasp every 10 s, steering 6 s and later 2 s
+            start = number * 150
+            gripper[start + 1:start + 60] = 1.0
+            motion[start + 60:start + (150 if number < 4 else 90), 0] = 0.005
+        text = steering_per_grasp({"gripper": gripper, "human_motion": motion}, 15.0)
+        self.assertIn("처음 6.0초 → 마지막 2.0초 (잡기 8번", text)
+        self.assertIn("계산하지 않음", steering_per_grasp({"gripper": gripper[:200], "human_motion": motion[:200]}, 15.0))
+
+    def test_learning_curve_has_one_line_per_minute(self):
+        records = [{"t": 2.0 * i, "steps": 30 * i, "updates": 0 if i < 30 else i,
+                    "moved": None if i % 2 else (0.8 if i < 30 else 0.4), "opposition": 0.1} for i in range(60)]
+        records[-1]["value"] = -2.0
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "learner.jsonl").write_text("\n".join(map(json.dumps, records)))
+            lines = learning_summary(Path(folder))
+        self.assertIn("업데이트 59회", lines[0])
+        self.assertEqual(len(lines), 3)    # 30 records with data are one minute
 
     def test_stillest_window_finds_the_quiet_part(self):
         times = np.arange(0, 20, 1 / 15)

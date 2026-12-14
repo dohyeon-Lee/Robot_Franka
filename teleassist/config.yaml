@@ -6,7 +6,15 @@ residual:
   max_step_mm: 5.0        # 한 step에 움직일 수 있는 최대 거리
   max_offset_mm: 50.0     # GELLO 자세에서 벗어날 수 있는 누적 거리 상한. 자주 닿으면 50까지
 
-policy:                   # ./run.sh policy 에서만 사용
+policy:                   # ./run.sh policy, learn 에서 사용
   noise_mm: 5.0           # 탐색 노이즈로 흔드는 거리(축마다 표준편차). 0이면 끔, 첫 시도는 5
+
+reward:
+  moving_mm: 1.5          # 사람이 한 step에 이보다 크게 움직이면 "조종 중"으로 보고 감점
+  opposition_weight: 0.5  # 사람이 residual을 되돌렸을 때의 감점 크기
+
+learning:
+  name: first             # 같은 이름이면 이어서 학습, 새 이름이면 처음부터
+  folder: ../datasets/teleassist_learning
 
 session_root: ../datasets/teleassist   # 실행할 때마다 날짜 폴더 생성

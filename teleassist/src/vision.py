@@ -5,7 +5,6 @@ import torch
 from torchvision.models import ResNet18_Weights, resnet18
 
 IMAGE_SIZE = 224
-FEATURE_SIZE = 512
 
 
 def grey_image(jpeg):

@@ -64,7 +64,10 @@ assert kinds == set(['command', 'state', 'step']), kinds
 POLICY_SCENARIO = """
 import io, json, sys, time
 sys.path.insert(0, {src!r})
+import tempfile
+from pathlib import Path
 import cv2, numpy as np, rclpy
+from experience import ExperienceWriter, read_experience
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Bool, Float64MultiArray
 from assist_node import AssistNode
@@ -77,7 +80,15 @@ config = dict(control_hz=15.0, residual=dict(max_step_mm=5.0, max_offset_mm=30.0
 assist_log, policy_log = io.StringIO(), io.StringIO()
 rclpy.init()
 assist = AssistNode(config, 'best_effort', assist_log)
-policy = PolicyNode(config, lambda grey, state: np.zeros(3), policy_log)
+class ZeroPolicy:
+    updates = 0
+    def __call__(self, grey, state):
+        return np.zeros(3), np.ones(512)
+    def reload(self):
+        pass
+
+session = Path(tempfile.mkdtemp())
+policy = PolicyNode(config, ZeroPolicy(), policy_log, ExperienceWriter(session))
 world = rclpy.create_node('fake_world')
 received = []
 world.create_subscription(Float64MultiArray, '/teleassist/joint_command',
@@ -126,6 +137,16 @@ assert max(np.linalg.norm(step['offset']) for step in steps) < 0.0301
 for step in answered:
     recent = [np.add(r['output'], r['noise']) for r in outputs if 0 < step['t'] - r['t'] < 0.5]
     assert any(np.allclose(step['residual_requested'], residual) for residual in recent), step
+# The learner sees one row per answer, with the residual applied at that same step.
+rows = read_experience(session / 'experience.f32')
+assert len(rows) == len(outputs) == len(list((session / 'images').iterdir()))
+applied = dict()
+for step in steps:
+    applied.setdefault(step['step'], []).append(step['residual'])
+for row in rows:
+    if row['step'] > 0:
+        assert any(np.allclose(row['residual'], value, atol=1e-7) for value in applied[int(row['step'])]), row['step']
+assert np.abs(rows['residual']).max() > 0.001
 """
 
 

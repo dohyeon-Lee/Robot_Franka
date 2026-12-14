@@ -35,10 +35,14 @@ class ResidualTests(unittest.TestCase):
             np.testing.assert_allclose(after[:3, :3], before[:3, :3], atol=1e-3)
 
     def test_offset_stays_when_the_residual_stops_and_the_human_moves(self):
-        self.move([0.003, 0, 0], steps=3)
-        b = self.offset.b.copy()
-        self.move([0, 0, 0], steps=5)
-        np.testing.assert_allclose(self.offset.command(HOME + 0.1) - (HOME + 0.1), b)
+        self.move([0.003, 0, 0], steps=5)
+        for progress in np.linspace(0, 6 * np.pi, 600):    # Large arm motion, 40 s
+            human = HOME + 0.4 * np.sin(progress * np.array([1, 0.7, 1.3, 0.9, 1.1, 0.8, 0.6]))
+            robot = human + self.offset.b
+            self.offset.step(np.zeros(3), self.arm.jacobian(robot, self.pose(robot)[:3, 3]))
+            before, after = self.pose(human), self.pose(human + self.offset.b)
+            np.testing.assert_allclose(after[:3, 3] - before[:3, 3], [0.015, 0, 0], atol=0.0015)
+            np.testing.assert_allclose(after[:3, :3], before[:3, :3], atol=0.01)
 
     def test_single_step_and_total_distance_are_limited(self):
         self.assertLess(np.linalg.norm(self.move([1.0, 0, 0])), 0.00301)

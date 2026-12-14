@@ -12,7 +12,7 @@ HOME = np.array([0.0, -0.6283, 0.0, -2.5133, 0.0, 1.8850, 0.0, 0.0])
 
 def observation(step=0, lag=0.0):
     return unpack(pack(step=step, joints=HOME, command=HOME + lag, ee_pose=[0.4, 0, 0.5, 3.1, 0, 0],
-                       b=np.zeros(7), offset=np.zeros(3)))
+                       offset=np.zeros(3), human_motion=np.zeros(3), residual=np.zeros(3)))
 
 
 class ObservationTests(unittest.TestCase):
@@ -23,7 +23,7 @@ class ObservationTests(unittest.TestCase):
         np.testing.assert_allclose(values["ee_pose"], [0.4, 0, 0.5, 3.1, 0, 0])
 
     def test_history_shows_the_lag_oldest_first_and_restarts(self):
-        history = StateHistory(FrankaArm(), 0.03)
+        history = StateHistory(FrankaArm())
         history.add(observation())
         state = history.add(observation(step=1, lag=0.05))
         self.assertEqual(state.shape, (STATE_SIZE,))
@@ -50,14 +50,18 @@ class PolicyTests(unittest.TestCase):
     def test_untrained_policy_outputs_exactly_zero_but_can_learn(self):
         import torch
         from policy import Actor, choose_device, Policy
-        policy = Policy(choose_device(), max_step_m=0.005)
+        config = {"residual": {"max_step_mm": 5.0, "max_offset_mm": 50.0}, "learning": {"folder": "/nonexistent"}}
+        policy = Policy(choose_device(), config)
+        policy.reload()    # No weights yet
         grey = np.random.default_rng(0).integers(0, 255, (224, 224), np.uint8)
         state = np.ones(STATE_SIZE, np.float32)
-        np.testing.assert_array_equal(policy(grey, state), np.zeros(3))
+        residual, feature = policy(grey, state)
+        np.testing.assert_array_equal(residual, np.zeros(3))
+        self.assertEqual(feature.shape, (512,))
         self.assertFalse(any(p.requires_grad for p in policy.encoder.parameters()))
 
         torch.nn.init.constant_(policy.actor.output.bias, 10.0)    # Every axis at its maximum
-        self.assertAlmostEqual(np.linalg.norm(policy(grey, state)), 0.005)
+        self.assertAlmostEqual(np.linalg.norm(policy(grey, state)[0]), 0.005, places=6)
 
         actor = Actor()
         actor(torch.ones(2, 512), torch.ones(2, STATE_SIZE)).sum().backward()

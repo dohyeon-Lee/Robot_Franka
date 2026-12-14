@@ -117,17 +117,18 @@ class AssistNode(Node):
 
         jacobian = self.arm.jacobian(self.joints[:7], self.ee_pose[:3])
         applied = self.offset.step(requested, jacobian)
+        human_motion = np.zeros(3)
         if self.previous_gello is not None:
             human_motion = jacobian[:3] @ (self.gello[:7] - self.previous_gello[:7])
             self.log("step", step=np.array(self.step), human_motion=human_motion, gripper=self.gello[7:],
                      residual_received=np.array(received), residual_requested=requested,
-                     residual=applied, b=self.offset.b, offset=self.offset.distance(jacobian))
+                     residual=applied, b=self.offset.b, offset=self.offset.displacement)
         self.previous_gello = self.gello
 
         # The policy answers this with the residual for the next control step.
         self.observation_pub.publish(Float64MultiArray(data=pack(
             step=self.step, joints=self.joints, command=self.command(), ee_pose=self.ee_pose,
-            b=self.offset.b, offset=self.offset.distance(jacobian))))
+            offset=self.offset.displacement, human_motion=human_motion, residual=applied)))
         self.step += 1
 
     def log(self, kind, **values):

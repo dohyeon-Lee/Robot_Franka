@@ -5,7 +5,7 @@
 
 ## 1. 현재 상태
 
-GELLO teleop 중간에서 작은 residual을 더하는 연구입니다. 손목 영상을 보는 policy까지 연결했지만 **아직 학습하지 않아 출력이 0**입니다.
+GELLO teleop 중간에서 작은 residual을 더하는 연구입니다. 손목 영상을 보는 policy와 온라인 RL까지 구현했지만 **로봇에서 학습한 적은 없습니다.**
 
 | 항목 | 상태 |
 |---|---|
@@ -14,8 +14,9 @@ GELLO teleop 중간에서 작은 residual을 더하는 연구입니다. 손목 �
 | UI: 카메라 2개, 관절 정렬, record 시작/정지, 종료 | 구현 |
 | 실제 ROS 통신, 로봇, 카메라, GELLO, NUC 연결 | 2026-12-14 첫 실행. teleop과 기록 정상 |
 | residual 반응 실험 `./run.sh probe` | 2026-12-14 실행. 결과는 4절 |
-| policy 연결과 탐색 노이즈 `./run.sh policy` | 구현. **로봇에서 실행하지 않음** |
-| 보상, 버퍼, learner, residual gripper | 없음 |
+| policy 연결과 탐색 노이즈 `./run.sh policy` | 2026-12-14 실행. 정상. 단 보정 밀림을 발견해 수정, **수정 후에는 로봇에서 실행하지 않음** |
+| 보상, 버퍼, learner `./run.sh learn` | 구현. **로봇에서 실행하지 않음** |
+| residual gripper | 없음 |
 
 코드는 ROS가 없는 서버에서 작성했습니다. 계산은 단위 테스트로, 노드와 record/HOME 흐름은 모의 ROS·NUC로, UI는 가상 화면에서 확인했습니다.
 
@@ -45,7 +46,7 @@ record 버튼 ──> teleop_flow ── 추종 ON/OFF 토픽 ──> Franka 노
 
 알아둘 점:
 
-- **명령은 절대 joint position**입니다. `b`는 assist 노드가 기억해 매번 더합니다. residual만 EE 이동량(m)이며 Jacobian으로 관절값으로 바꿉니다.
+- **명령은 절대 joint position**입니다. `b`는 assist 노드가 기억해 매번 더합니다. residual만 EE 이동량(m)입니다. assist 노드는 residual의 합(EE 거리)을 기억하고, 매 step 현재 자세의 Jacobian으로 `b`를 다시 맞춥니다.
 - **Franka 노드의 입력은 ROS remap으로 바꿉니다**(`launch.py`의 `route_robot_through_assist`). 기존의 최신 값만 받는 QoS가 토픽 이름 `/gello/joint_command`를 보고 적용되기 때문에, `action_topic` 값을 바꾸면 이 QoS가 빠집니다.
 - **record 흐름은 수집기의 `EpisodeFlow`를 그대로 씁니다.** `teleop_flow.py`는 녹화 부분만 비워 둔 껍데기입니다.
 - `import main`은 `gello_cali/src/main.py`를 뜻합니다. 경로 순서는 `paths.py`에서 정하므로 `teleassist/src`에 `main.py`를 만들지 않습니다.
@@ -55,18 +56,20 @@ record 버튼 ──> teleop_flow ── 추종 ON/OFF 토픽 ──> Franka 노
 
 ## 4. 지금 할 일
 
-**다음은 policy 연결 확인입니다.** 첫 측정과 probe는 끝났습니다.
+**다음은 보정 밀림 수정을 로봇에서 확인하는 것입니다.** 첫 측정, probe, policy 연결 확인은 끝났습니다.
 
-0. **GELLO 통신 검사**(로봇을 움직이지 않음, teleop을 끈 상태):
-   `cd /home/rllab2/dohyeon/Robot_Franka && source activate.sh && SSH_AUTH_SOCK= python _support/tools/gello_transport_probe.py`
-   - probe 중 330~370 ms 공백이 17번 있었습니다. 같은 때 작업 PC의 15 Hz 처리는 정상이어서 GELLO 장비나 네트워크가 의심됩니다.
-   - 노이즈 실험 전에는 해결하는 것이 좋습니다. 공백과 노이즈로 인한 튐을 구분하기 어렵습니다.
-1. `./run.sh test`: 실패와 `skipped`가 없어야 합니다. 처음에는 ResNet-18 가중치(약 45 MB)를 내려받습니다.
-   - `test_policy_answers_every_step_through_ros`는 실제 ROS에서 처음 실행되는 테스트입니다.
-2. `./run.sh policy`, `noise_mm: 0`(사용자): 화면에 "policy 준비 완료"가 나온 뒤 record. 1분 조종합니다.
-   - 조종감이 기존과 같아야 합니다. 괄호에 `cuda`가 아니라 `cpu`가 나오면 torch가 GPU를 못 쓰는 것입니다. 계산이 33 ms보다 느리면 시작 전에 오류로 멈춥니다.
-3. `noise_mm: 5`(사용자, **로봇이 스스로 흔들림**): 물체 집기를 몇 번 해 봅니다. 힘들면 3, 너무 약하면 8로 바꿉니다.
+1. `./run.sh test`: 실패와 `skipped`가 없어야 합니다.
+2. `./run.sh policy`, `noise_mm: 5`(사용자, **로봇이 스스로 흔들림**): 1분 이상 팔을 넓게 움직이며 조종합니다.
+   - 리포트의 `보정 밀림`이 1 mm 이하여야 합니다. 수정 전 값은 약 20 mm였습니다.
+   - 조종감이 전과 같아야 합니다.
+3. `./run.sh learn`(사용자): 2번이 정상일 때만. 학습이 시작되면 **로봇이 policy의 판단으로도 움직입니다.**
+   - 같은 물체 집어 옮기기를 10분 정도 반복합니다. 힘들면 record로 끊고 다시 시작해도 데이터는 이어집니다.
+   - 리포트의 분별 표에서 `반대 벌점`이 줄어드는지, `물체당 조종 시간`이 줄어드는지 봅니다. `조종 시간` 비율은 빨라져도 잘 안 줄어듭니다(시뮬레이션 70% → 62~65%).
+   - policy 계산 99%가 33 ms, 누락이 5%를 넘으면 learner가 GPU를 많이 쓰는 것입니다. `learner.py`의 `UPDATES_PER_STEP`을 줄입니다.
 4. `teleassist/reports/`를 사용자에게 확인받아 커밋·push합니다.
+
+GELLO 통신: probe 중 330~370 ms 공백이 17번 있었지만 policy 실행 세 번에서는 182 ms 한 번뿐이었습니다. 다시 나타나면 teleop을 끄고 아래 검사를 실행합니다(로봇을 움직이지 않음).
+`cd /home/rllab2/dohyeon/Robot_Franka && source activate.sh && SSH_AUTH_SOCK= python _support/tools/gello_transport_probe.py`
 
 | 리포트 항목 | 정상 |
 |---|---|
@@ -75,6 +78,12 @@ record 버튼 ──> teleop_flow ── 추종 ON/OFF 토픽 ──> Franka 노
 | policy 누락 | 5% 이하, 영상 끊김 거의 0 |
 | residual 누적 | 노이즈 0이면 정확히 0 |
 | 한도 근처 | 노이즈 5 mm에서 거의 0% |
+| 보정 밀림 | 1 mm 이하. 한도에 닿은 적이 있으면 커질 수 있음 |
+
+### policy 연결 확인(완료)
+
+노이즈 없이 35초, 5 mm로 73초와 71초 실행했습니다. 계산 99% 6 ms, 영상 지연 99% 73 ms, 누락 0%.
+보정의 약 90%가 실제 움직임으로 나왔습니다. 정지 상태의 1회 이동(probe)보다 마찰의 영향이 훨씬 작습니다.
 
 ### probe 결과(완료)
 
@@ -115,7 +124,7 @@ record 버튼 ──> teleop_flow ── 추종 ON/OFF 토픽 ──> Franka 노
 
 | 파일 | 내용 |
 |---|---|
-| `assist_node.log`, `policy_node.log`, `teleop_flow.log`, `ui.log` | 새로 만든 프로세스의 오류 |
+| `assist_node.log`, `policy_node.log`, `learner.log`, `teleop_flow.log`, `ui.log` | 새로 만든 프로세스의 오류 |
 | `episode_flow.json`, `ui_state.json` | 현재 상태와 오류 메시지 |
 | `teleop/<날짜>/verification_gello.log`, `verification_franka.log` | 기존 GELLO 드라이버와 Franka 노드 |
 | `signals.jsonl` | 기록된 신호 |
@@ -133,19 +142,19 @@ record 버튼 ──> teleop_flow ── 추종 ON/OFF 토픽 ──> Franka 노
 
 측정값이 나온 뒤 사용자와 확인하고 시작합니다. 자세한 내용은 DESIGN.md에 있습니다.
 
-1. **보상과 버퍼**: 조종 시간 + alignment 벌점. ε = 1.5 mm/step, k = 3~5로 시작. 미래 k step이 필요해 늦게 넣음. 컬러 원본 영상 저장도 함께 추가.
-2. **learner**: policy 노드와 비동기, FlashSAC로 시작. teleop 프로세스와 분리.
+1. 첫 학습 결과를 보고 보상과 학습 설정 조정.
+2. **residual gripper**: 잡기를 policy가 돕도록 추가.
 
 사용자와 정한 것:
 
 - 추종 중에 `b`를 자동으로 줄이지 않습니다. 어긋남이 커지면 record로 끝내고 HOME에서 다시 시작합니다.
 - 이렇게 끊은 에피소드는 실패가 아니라 중간에 잘린 것(truncation)으로 저장합니다.
+- 노이즈 5 mm는 조종할 만했고, `max_offset_mm`은 50으로 정했습니다. 그 이상은 관절별 0.2 rad 제한에 먼저 걸립니다.
 - 학습에는 요청한 residual이 아니라 실제 적용된 residual을 씁니다.
 
 ### 아직 정하지 않은 것
 
 - residual gripper와 사람 gripper가 겹칠 때의 우선 규칙 구현.
-- `max_offset_mm: 30`은 임의로 정한 시작값입니다. 자주 닿으면 50까지 늘립니다. 그 이상은 관절별 0.2 rad 제한에 먼저 걸립니다.
 - 지금은 record로 정지할 때마다 HOME으로 갑니다. play data를 오래 모을 때도 이 방식이 좋은지 사용자 확인이 필요합니다.
 
 ### 확인하지 못한 것

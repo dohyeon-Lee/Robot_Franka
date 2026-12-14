@@ -15,6 +15,7 @@ MOVE_GAP_S = 0.5           # Probe steps further apart than this are separate mo
 MAX_HAND_MOTION_MM = 2.0
 LONG_GAP_MS = 150
 HUMAN_MOVING_MM = 1.5      # Per step; above the tremor measured with GELLO held still
+RECORDS_PER_MINUTE = 30     # learner.jsonl has one record every 2 s
 MAX_COMMAND_GAP_S = 0.3    # A longer gap means following was turned off
 
 
@@ -114,6 +115,22 @@ def human_moving_ratio(step):
     return np.mean(np.linalg.norm(step["human_motion"], axis=1) * 1000 > HUMAN_MOVING_MM)
 
 
+def steering_per_grasp(step, control_hz):
+    """Seconds of steering for each gripper closing, for the first and the last third of them.
+
+    The share of time spent steering hides progress: a faster human just starts the next object.
+    """
+    closed = step["gripper"].ravel() > 0.75
+    grasps = np.flatnonzero(closed[1:] & ~closed[:-1]) + 1
+    if len(grasps) < 4:
+        return f"물체당 조종 시간  잡기 {len(grasps)}번이라 계산하지 않음 (4번 이상 필요)"
+    moving = np.linalg.norm(step["human_motion"], axis=1) * 1000 > HUMAN_MOVING_MM
+    seconds = [part.sum() / control_hz for part in np.split(moving, grasps)[1:-1]]
+    third = max(1, len(seconds) // 3)
+    return (f"물체당 조종 시간  처음 {np.mean(seconds[:third]):.1f}초 → 마지막 {np.mean(seconds[-third:]):.1f}초"
+            f" (잡기 {len(grasps)}번, 앞뒤 {third}번씩 평균)")
+
+
 def policy_summary(session, step):
     config = yaml.safe_load((session / "config.yaml").read_text())
     records = [json.loads(line) for line in (session / "policy.jsonl").read_text().splitlines()]
@@ -123,13 +140,37 @@ def policy_summary(session, step):
     compute = np.array([record["compute_ms"] for record in used])
     image_age = np.array([record["image_age_ms"] for record in used])
     offset = np.linalg.norm(step["offset"], axis=1) * 1000
+    starts = np.flatnonzero(np.diff(step["step"], prepend=np.inf) <= 0)
+    requested = np.concatenate([part.cumsum(axis=0) for part in np.split(step["residual_requested"], starts[1:])])
+    drift = np.linalg.norm(step["offset"] - requested, axis=1).max() * 1000
     at_limit = np.mean(offset > 0.95 * config["residual"]["max_offset_mm"])
     return [
         f"policy 계산       중앙값 {np.median(compute):.0f}, 99% {np.percentile(compute, 99):.0f} ms",
         f"policy 영상 지연  중앙값 {np.median(image_age):.0f}, 99% {np.percentile(image_age, 99):.0f} ms",
         f"policy 누락       step의 {np.mean(~step['residual_received']):.1%}, 영상 끊김 {len(records) - len(used)} step",
         f"보정 누적         중앙값 {np.median(offset):.1f}, 최대 {offset.max():.1f} mm, 한도 근처 {at_limit:.0%}",
+        f"보정 밀림         residual 합과 최대 {drift:.1f} mm 차이",
     ]
+
+
+def learning_summary(session):
+    """Per minute of following: does the human steer less?"""
+    records = [json.loads(line) for line in (session / "learner.jsonl").read_text().splitlines()]
+    used = [record for record in records if record["moved"] is not None]
+    if not used:
+        return ["학습              쓸 수 있는 step이 없음"]
+    lines = [f"학습              데이터 {used[-1]['steps']} step, 업데이트 {records[-1]['updates']}회",
+             "  분   조종 시간   반대 벌점   residual 크기   Q"]
+    for start in range(0, len(used), RECORDS_PER_MINUTE):
+        part = used[start:start + RECORDS_PER_MINUTE]
+
+        def mean(name):
+            values = [record[name] for record in part if name in record]
+            return np.mean(values) if values else np.nan
+
+        lines.append(f"  {start // RECORDS_PER_MINUTE + 1:2d}   {mean('moved'):8.0%}   {mean('opposition'):8.3f}"
+                     f"   {mean('action_size'):10.0%}   {mean('value'):6.2f}")
+    return lines
 
 
 def mean_between(times, values, start, end):
@@ -189,8 +230,11 @@ def summary(session):
     lines.append(f"사람이 움직인 시간 {human_moving_ratio(step):.0%} ({HUMAN_MOVING_MM:g} mm/step 초과)")
     if config.get("mode") == "probe":
         lines += probe_summary(signals)
-    if config.get("mode") == "policy":
+    if config.get("mode") in ("policy", "learn"):
         lines += policy_summary(session, step)
+        lines.append(steering_per_grasp(step, config["control_hz"]))
+    if config.get("mode") == "learn":
+        lines += learning_summary(session)
     return lines
 
 
@@ -201,6 +245,10 @@ def save_report(session, folder=REPORTS):
     path = folder / f"{session.name}.txt"
     path.write_text(text + "\n")
     print(f"{text}\n저장: {path}", flush=True)
-    if yaml.safe_load((session / "config.yaml").read_text()).get("mode") in ("probe", "policy"):
-        raw = (session / "signals.jsonl").read_bytes()    # Short session: keep the raw data too
+    mode = yaml.safe_load((session / "config.yaml").read_text()).get("mode")
+    if mode in ("probe", "policy", "learn"):
+        raw = (session / "signals.jsonl").read_bytes()
+        if mode == "learn":    # Long session: only the control steps and the learning curve
+            raw = b"".join(line for line in raw.splitlines(keepends=True) if b'"kind": "step"' in line)
+            raw += (session / "learner.jsonl").read_bytes()
         (folder / f"{session.name}.jsonl.gz").write_bytes(gzip.compress(raw))

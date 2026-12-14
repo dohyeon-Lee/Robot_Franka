@@ -7,7 +7,11 @@ MAX_JOINT_OFFSET_RAD = 0.2    # Same size as the existing start-alignment limit.
 
 
 class ResidualOffset:
-    """Accumulates small end-effector steps into a bounded joint offset."""
+    """Keeps an end-effector displacement from the GELLO pose, realised as a joint offset b.
+
+    The same b is a different displacement in another arm pose, so b is corrected at
+    every step. Otherwise the displacement drifts by centimetres while the human moves.
+    """
 
     def __init__(self, arm, max_step_m, max_offset_m):
         self.arm = arm
@@ -17,27 +21,26 @@ class ResidualOffset:
 
     def reset(self):
         self.b = np.zeros(7)
+        self.displacement = np.zeros(3)    # Metres in the base frame; no rotation.
 
     def step(self, dx, jacobian):
         """Move by `dx` (metres, base frame). Returns the step actually applied."""
-        if not np.any(dx):
-            return np.zeros(3)
+        before = self.displacement
 
         # Limit the single step, then the total distance from the GELLO pose.
-        offset = self.distance(jacobian)
-        target = limit_norm(offset + limit_norm(dx, self.max_step_m), self.max_offset_m)
-        dx = limit_norm(target - offset, self.max_step_m)
+        target = limit_norm(before + limit_norm(dx, self.max_step_m), self.max_offset_m)
+        target = before + limit_norm(target - before, self.max_step_m)
 
-        dq = _solve_position_step(jacobian, dx)
+        # Solve for the whole displacement, not only dx: this also removes the drift.
+        error = np.concatenate([target, np.zeros(3)]) - jacobian @ self.b
+        dq = _solve_twist(jacobian, error)
         dq *= min(1.0, MAX_JOINT_STEP_RAD / max(np.abs(dq).max(), 1e-12))
-        if np.abs(self.b + dq).max() > MAX_JOINT_OFFSET_RAD:
-            return np.zeros(3)
-        self.b = self.b + dq
-        return jacobian[:3] @ dq
+        if np.abs(self.b + dq).max() <= MAX_JOINT_OFFSET_RAD:
+            self.b = self.b + dq
 
-    def distance(self, jacobian):
-        """b as an end-effector displacement in metres (x, y, z)."""
-        return jacobian[:3] @ self.b
+        # Remember what b really gives, so a limited step is not made up for later.
+        self.displacement = jacobian[:3] @ self.b
+        return self.displacement - before
 
     def command(self, q_gello):
         """Add b without crossing a joint limit; the human command is never reduced."""
@@ -46,9 +49,8 @@ class ResidualOffset:
         return np.clip(q_gello + self.b, lower, upper)
 
 
-def _solve_position_step(jacobian, dx):
-    """Damped least squares for a translation that keeps the orientation fixed."""
-    twist = np.concatenate([dx, np.zeros(3)])
+def _solve_twist(jacobian, twist):
+    """Damped least squares: the joint step for a small translation and rotation."""
     damped = jacobian @ jacobian.T + DAMPING**2 * np.eye(6)
     return jacobian.T @ np.linalg.solve(damped, twist)
 

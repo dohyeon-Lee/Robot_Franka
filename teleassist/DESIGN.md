@@ -1,6 +1,6 @@
 # teleassist 설계 (2026-12-14)
 
-논의로 정한 설계안입니다. 학습 전 policy 연결까지 구현했습니다. 사용법은 [src/README.md](src/README.md), 현재 상태와 다음 할 일은 [HANDOFF.md](HANDOFF.md)에 있습니다.
+논의로 정한 설계안입니다. gripper를 뺀 1단계 학습까지 구현했습니다. 사용법은 [src/README.md](src/README.md), 현재 상태와 다음 할 일은 [HANDOFF.md](HANDOFF.md)에 있습니다.
 표기: **[확정]** 정한 것 / **[제안]** 시작값, 실험으로 조정 / **[미정]** 아직 안 정함
 
 ## 1. 목표
@@ -33,13 +33,17 @@
 - [제안] residual은 EE 공간에서 예측하고 Jacobian으로 joint에 누적한다.
 
 ```
-b     ← b + J⁺ Δx
+p     ← p + Δx             (residual의 합, EE 거리)
+b     ← b + J⁺ (p − J·b)   (현재 자세에서 p가 되도록 매 step 다시 맞춤)
 q_cmd = q_gello + b
 a^h   = J · Δq_gello      (보상·critic에 쓰는 사람 액션)
 ```
 
 - [확정] GELLO 명령은 기존처럼 절대 joint position으로 보낸다. b는 중간 노드가 기억해 매번 더한다.
-- [제안] b의 EE 누적 거리 상한 30 mm. 관절별 상한은 0.2 rad.
+- [확정] 누적은 관절값이 아니라 EE 거리 p로 한다. 관절값으로 쌓으면 팔 자세가 바뀔 때마다 조금씩 어긋나, 노이즈만으로 73초에 24 mm 밀렸다(2026-12-14). p를 줄이는 것이 아니라 residual의 합과 실제 보정을 같게 유지하는 것이다.
+- [확정] p의 상한 50 mm. 관절별 상한은 0.2 rad.
+- [확정] b는 actor와 critic의 입력에 넣지 않는다.
+- [확정] residual의 한도는 지금은 학습 내내 고정한다. 최종 버전에서 점점 올리는 것은 나중에 정한다.
 - [확정] 추종 중에는 b를 자동으로 줄이지 않는다. 너무 어긋나면 에피소드를 끝내고 HOME에서 b = 0으로 다시 시작한다.
 - [확정] residual 최대 5 mm/step으로 시작. 정지 상태에서는 마찰 때문에 3 mm가 0.5 mm만 움직였다(2026-12-14 probe).
 - [제안] gripper는 open/hold/close로 예측하고 사람 입력이 우선.
@@ -67,19 +71,24 @@ p_t     = (‖Δ_t‖ / Δmax) · max(0, −cos(Δ_t, ā^h_t))
 
 - [확정] 영상은 손목 카메라 한 대만 쓴다.
 - [확정] 첫 버전은 왼쪽 흑백 이미지를 3채널로 복사해 고정 ResNet-18에 넣는다.
-- [제안] 저장은 ZED 좌우 RGB 원본(SVO)으로 해 나중에 흑백·depth를 만들 수 있게 한다.
+- 지금은 왼쪽 컬러 JPEG를 step마다 저장한다. [제안] depth가 필요해지면 ZED 좌우 원본(SVO)으로 바꾼다.
 - [제안] 컬러로 받아 actor 입력 직전에 흑백으로 바꾼다. 전체 화면을 비율대로 224×224에 맞추고 남는 곳은 검게 채운다.
 - 잡기 전 정렬이 안 되면 ResNet의 평균내기 전 7×7 특징맵을 먼저 써보고, 그래도 안 되면 depth로 넘어간다.
 
 | | 입력 | 출력 |
 |---|---|---|
-| Actor | 영상 특징 512, 최근 5 step의 proprio와 실행 액션, b, (현재 사람 액션은 선택, ablation) | 위치 3 + gripper 1 (이후 회전 3 추가) |
+| Actor | 영상 특징 512, 최근 5 step의 proprio와 실행 액션, 현재 EE 자세 (현재 사람 액션은 선택, ablation) | 위치 3 + gripper 1 (이후 회전 3 추가) |
 | Critic | obs, 액션 히스토리, a^h와 Δ를 **따로** | Q |
 
 critic에 합친 액션만 넣지 않는 이유는 벌점 p가 Δ 자체에 달려 있기 때문이다.
 
 ## 6. 학습
 
+- 구현한 값은 [src/sac.py](src/sac.py), [src/learner.py](src/learner.py), [src/reward.py](src/reward.py) 위쪽 상수에 있다.
+  γ=0.97, k=5, β=0.5, ε=1.5 mm, batch 256, step당 업데이트 4회, 데이터 1000 step부터 시작하고 첫 1000회는 critic만 학습.
+- FlashSAC에서 가져온 것: 구간 분포형 critic 2개, 가중치 정규화, 낮은 target entropy, actor는 2번에 1번 갱신.
+  다르게 한 것: BatchNorm 대신 LayerNorm(로봇에서 한 장씩 계산하고 데이터 분포가 계속 바뀌므로), 탐색은 actor의 표준편차 대신 원점 근처 노이즈(b가 쌓이지 않게).
+- actor 출력은 축마다 최대 5/√3 = 2.9 mm로, 세 축을 합쳐도 5 mm를 넘지 않는다.
 - [제안] FlashSAC(arXiv 2604.04539, github.com/Holiday-Robot/FlashSAC)로 시작하고, 안 되면 critic 10개 SAC.
   실제 로봇 온라인 학습에서는 검증된 적이 없다.
 - [제안] 최소 버퍼 500–1000, UTD 1 이상, batch 256–512, 낮은 target entropy, 고정 lr.
@@ -87,7 +96,7 @@ critic에 합친 액션만 넣지 않는 이유는 벌점 p가 Δ 자체에 달�
 - [제안] TD target의 다음 사람 액션은 기록된 값, residual은 현재 policy에서 새로 샘플링. π_β 방식은 ablation.
 - [제안] 사람 액션, residual, 실행 액션을 따로 저장한다.
 - [제안] actor와 learner를 비동기로 돌린다.
-- [제안] 로봇에 올리기 전에 간단한 시뮬레이션과 스크립트 사람으로 코드와 보상을 검증한다. (학습용이 아니라 검증용)
+- 로봇에 올리기 전에 `./run.sh simulate`(스크립트 사람)로 코드와 보상을 검증한다. (학습용이 아니라 검증용)
 
 ## 7. 단계와 평가
 

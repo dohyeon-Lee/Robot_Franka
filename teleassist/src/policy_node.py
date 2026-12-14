@@ -16,6 +16,7 @@ from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Float64MultiArray
 import yaml
 
+from experience import ExperienceWriter
 from kinematics import FrankaArm
 from observation import OBSERVATION_TOPIC, STATE_SIZE, StateHistory, unpack
 from policy import ExplorationNoise, Policy, choose_device
@@ -27,13 +28,14 @@ MAX_IMAGE_AGE_S = 0.3
 
 
 class PolicyNode(Node):
-    def __init__(self, config, policy, log_file):
+    def __init__(self, config, policy, log_file, experience=None):
         super().__init__("teleassist_policy")
         max_step_m = config["residual"]["max_step_mm"] / 1000
         self.policy = policy
         self.noise = ExplorationNoise(config["policy"]["noise_mm"] / 1000, max_step_m)
-        self.history = StateHistory(FrankaArm(), config["residual"]["max_offset_mm"] / 1000)
+        self.history = StateHistory(FrankaArm())
         self.log_file = log_file
+        self.experience = experience    # Only when learning
         self.previous_step = -1
         self.jpeg = None
         self.image_time = -np.inf
@@ -60,12 +62,19 @@ class PolicyNode(Node):
             self.log(start, observation, image_age_ms=None)
             return
 
-        output = self.policy(grey_image(self.jpeg), state)
+        output, feature = self.policy(grey_image(self.jpeg), state)
         noise = self.noise.step()
         self.residual_pub.publish(Float64MultiArray(data=(output + noise).tolist()))
         self.log(start, observation, image_age_ms=image_age * 1000,
                  compute_ms=(time.monotonic() - start) * 1000,
-                 output=output.tolist(), noise=noise.tolist())
+                 updates=self.policy.updates, output=output.tolist(), noise=noise.tolist())
+
+        # After the answer, so that neither of these delays the residual.
+        if self.experience is not None:
+            self.experience.add(self.jpeg, step=observation["step"][0], feature=feature, state=state,
+                                human_motion=observation["human_motion"], gripper=observation["command"][7],
+                                residual=observation["residual"])
+        self.policy.reload()
 
     def log(self, start, observation, **values):
         record = {"t": start, "step": int(observation["step"][0]), **values}
@@ -92,16 +101,19 @@ def main():
     notice = args.session / "notice.txt"
 
     notice.write_text("policy를 불러오는 중입니다. 아직 시작하지 마세요.")
-    policy = Policy(choose_device(), config["residual"]["max_step_mm"] / 1000)
+    policy = Policy(choose_device(), config)
+    policy.reload()
     compute_ms = measure_compute_ms(policy)
     if compute_ms > 1000 / config["control_hz"] / 2:
         raise RuntimeError(f"policy 계산이 {compute_ms:.0f} ms로 너무 느립니다 ({policy.device})")
 
     rclpy.init(args=[])
     with (args.session / "policy.jsonl").open("w") as log_file:
-        node = PolicyNode(config, policy, log_file)
+        experience = ExperienceWriter(args.session) if config["mode"] == "learn" else None
+        node = PolicyNode(config, policy, log_file, experience)
+        trained = f"학습 {policy.updates}회" if policy.updates else "학습 전이라 출력 0"
         noise_mm = config["policy"]["noise_mm"]
-        notice.write_text(f"policy 준비 완료 ({policy.device}, {compute_ms:.0f} ms) · 학습 전이라 출력 0 · "
+        notice.write_text(f"policy 준비 완료 ({policy.device}, {compute_ms:.0f} ms) · {trained} · "
                           + (f"노이즈 {noise_mm:g} mm, 로봇이 스스로 흔들립니다" if noise_mm else "노이즈 없음"))
         try:
             rclpy.spin(node)

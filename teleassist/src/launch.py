@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import signal
 import sys
 
@@ -28,6 +29,12 @@ def load_config(path):
             raise ValueError(f"{name}은 0보다 커야 합니다: {value}")
     if not 0 <= config["policy"]["noise_mm"] <= residual["max_offset_mm"] / 2:
         raise ValueError("policy.noise_mm은 0 이상, residual.max_offset_mm의 절반 이하여야 합니다.")
+    reward, learning = config["reward"], config["learning"]
+    if reward["moving_mm"] <= 0 or reward["opposition_weight"] < 0:
+        raise ValueError("reward.moving_mm은 0보다 크고 reward.opposition_weight는 0 이상이어야 합니다.")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", str(learning["name"])):
+        raise ValueError("learning.name에는 영문, 숫자, _, -만 쓸 수 있습니다.")
+    learning["folder"] = str((path.parent / learning["folder"] / str(learning["name"])).resolve())
     config["session_root"] = str((path.parent / config["session_root"]).resolve())
     return config
 
@@ -87,15 +94,18 @@ class Session:
         return json.loads(path.read_text())["error"] if path.is_file() else ""
 
     def teleop(self, settings, result):
-        """Runs after HOME: GELLO + robot node (existing) with our two nodes beside them."""
+        """Runs after HOME: GELLO + robot node (existing) with our own processes beside them."""
         import verification
         from joint_transport import joint_profile
 
         children = [self.start("assist_node.py", "--config", self.config_path,
                                "--joint-profile", joint_profile(settings),
                                "--log", self.folder / "signals.jsonl")]
-        if self.config["mode"] == "policy":
+        if self.config["mode"] in ("policy", "learn"):
             children.append(self.start("policy_node.py", "--config", self.config_path, "--session", self.folder))
+        if self.config["mode"] == "learn":
+            Path(self.config["learning"]["folder"]).mkdir(parents=True, exist_ok=True)
+            children.append(self.start("learner.py", "--config", self.config_path, "--session", self.folder))
         previous_handler = signal.getsignal(signal.SIGINT)
 
         def stop_children():
@@ -161,8 +171,8 @@ def run_tests():
 
 def main():
     parser = argparse.ArgumentParser(description="GELLO teleop + residual policy")
-    parser.add_argument("command", nargs="?", default="run", choices=["run", "probe", "policy", "report", "test"],
-                        help="run: teleop, probe: residual 반응 측정, policy: policy 연결, report: 결과 다시 계산, test: 로봇 없이 검사")
+    parser.add_argument("command", nargs="?", default="run", choices=["run", "probe", "policy", "learn", "simulate", "report", "test"],
+                        help="run: teleop, probe: residual 반응 측정, policy: 학습된 policy만 실행, learn: 조종하면서 학습, simulate: 가상 사람으로 학습 코드 검사, report: 결과 다시 계산, test: 로봇 없이 검사")
     parser.add_argument("session", nargs="?", type=Path, help="report할 세션 폴더 (기본: 최근 세션)")
     args = parser.parse_args()
     if args.command == "test":
@@ -170,6 +180,10 @@ def main():
     config = load_config(ROOT / "config.yaml")
     if args.command == "report":
         save_report(args.session or max(Path(config["session_root"]).iterdir()))
+        return 0
+    if args.command == "simulate":
+        import simulate
+        simulate.main(config)
         return 0
     config["mode"] = args.command
     if config["mode"] == "probe":

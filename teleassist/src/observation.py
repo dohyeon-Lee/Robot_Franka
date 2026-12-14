@@ -10,14 +10,14 @@ FIELDS = {
     "joints": 8,      # Measured, with gripper
     "command": 8,     # Sent to the robot (q_gello + b), with gripper
     "ee_pose": 6,     # x, y, z, rx, ry, rz
-    "b": 7,           # Accumulated joint offset
-    "offset": 3,      # The same offset as end-effector metres
+    "offset": 3,      # Accumulated residual in metres; for the display, not for the policy
+    "human_motion": 3,    # GELLO motion since the previous step, as end-effector metres
+    "residual": 3,    # Applied at this step, in metres
 }
 
 HISTORY = 5
 TRACKING_SCALE_RAD = 0.05     # Typical size of command minus measured
-JOINT_OFFSET_SCALE_RAD = 0.2
-STATE_SIZE = HISTORY * 16 + 19
+STATE_SIZE = HISTORY * 16 + 9
 
 
 def pack(**values):
@@ -32,9 +32,8 @@ def unpack(data):
 class StateHistory:
     """The last few measured states and executed commands, as one roughly unit-scale vector."""
 
-    def __init__(self, arm, max_offset_m):
+    def __init__(self, arm):
         self.arm = arm
-        self.max_offset_m = max_offset_m
         self.frames = deque(maxlen=HISTORY)
 
     def reset(self):
@@ -55,5 +54,4 @@ class StateHistory:
         return np.concatenate([
             *self.frames,
             observation["ee_pose"][:3], rotation[:, :2].ravel(),
-            observation["b"] / JOINT_OFFSET_SCALE_RAD, observation["offset"] / self.max_offset_m,
         ]).astype(np.float32)
