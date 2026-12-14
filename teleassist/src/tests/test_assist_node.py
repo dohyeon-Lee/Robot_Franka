@@ -1,0 +1,99 @@
+"""Real ROS messages on an isolated domain; skipped where ROS is not installed."""
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SRC = Path(__file__).resolve().parents[1]
+
+SCENARIO = """
+import io, json, sys, time
+sys.path.insert(0, {src!r})
+import numpy as np, rclpy
+from std_msgs.msg import Bool, Float64MultiArray
+from assist_node import AssistNode
+from joint_transport import joint_qos
+
+HOME = [0.0, -0.6283, 0.0, -2.5133, 0.0, 1.8850, 0.0]
+config = dict(control_hz=15.0, residual=dict(max_step_mm=3.0, max_offset_mm=30.0))
+log = io.StringIO()
+rclpy.init()
+node = AssistNode(config, 'best_effort', log)
+# Same remap and QoS as the robot node started by launch.py.
+robot = rclpy.create_node('fake_robot', cli_args=[
+    '--ros-args', '-r', '/gello/joint_command:=/teleassist/joint_command'])
+gello = rclpy.create_node('fake_gello')
+received = []
+robot.create_subscription(Float64MultiArray, '/gello/joint_command',
+                          lambda msg: received.append(list(msg.data)), joint_qos('best_effort'))
+pubs = dict(gello=gello.create_publisher(Float64MultiArray, '/gello/joint_command', joint_qos('best_effort')))
+for name, kind in [('joint_positions', Float64MultiArray), ('cartesian_position', Float64MultiArray),
+                   ('action_enabled', Bool)]:
+    pubs[name] = gello.create_publisher(kind, '/droid_ros/' + name, 10)
+pubs['residual'] = gello.create_publisher(Float64MultiArray, '/teleassist/residual', 1)
+
+def send(seconds, following, residual=None):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        pubs['joint_positions'].publish(Float64MultiArray(data=HOME + [0.0]))
+        pubs['cartesian_position'].publish(Float64MultiArray(data=[0.4, 0.0, 0.5, 3.1, 0.0, 0.0, 0.0]))
+        pubs['action_enabled'].publish(Bool(data=following))
+        if residual:
+            pubs['residual'].publish(Float64MultiArray(data=residual))
+        pubs['gello'].publish(Float64MultiArray(data=HOME + [0.5]))
+        for item in (gello, node, robot):
+            for _ in range(8):
+                rclpy.spin_once(item, timeout_sec=0.002)
+    return received[-1]
+
+human = HOME + [0.5]
+assert send(1.0, False, [0.003, 0.0, 0.0]) == human    # No residual while following is off
+assert send(1.0, True) == human                        # Zero residual is exact pass-through
+moved = send(1.0, True, [0.003, 0.0, 0.0])
+assert moved != human and moved[7] == 0.5, moved
+held = send(0.5, True)
+assert held != human                                   # b is remembered
+assert send(0.5, False) == human                       # Following off clears b
+kinds = set(json.loads(line)['kind'] for line in log.getvalue().splitlines())
+assert kinds == set(['command', 'state', 'step']), kinds
+"""
+
+
+class AssistNodeTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("rclpy"), "ROS 2 is not installed here")
+    def test_pass_through_residual_hold_and_reset(self):
+        env = dict(os.environ, ROS_DOMAIN_ID="188", ROS_LOCALHOST_ONLY="1")
+        with tempfile.TemporaryDirectory() as folder:
+            env["ROS_LOG_DIR"] = folder
+            result = subprocess.run([sys.executable, "-B", "-c", SCENARIO.format(src=str(SRC))],
+                                    env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class LaunchTests(unittest.TestCase):
+    def test_robot_node_is_remapped_to_the_assist_command(self):
+        import launch
+        import verification
+        original = verification.robot_arguments
+        self.addCleanup(setattr, verification, "robot_arguments", original)
+        launch.route_robot_through_assist(verification)
+        self.assertEqual(verification.robot_arguments(), original() + [
+            "-r", "/gello/joint_command:=/teleassist/joint_command"])
+        self.assertIn("--ros-args", original())
+
+    def test_gello_workflow_is_imported_instead_of_the_collector(self):
+        import launch  # noqa: F401  (sets the import path)
+        import main
+        self.assertIn("gello_cali", main.__file__)
+
+    def test_config_is_valid(self):
+        import launch
+        config = launch.load_config(launch.ROOT / "config.yaml")
+        self.assertTrue(Path(config["session_root"]).is_absolute())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Starts teleop through the existing GELLO workflow, with the assist node in between."""
+import argparse
+from datetime import datetime
+import json
+import math
+import os
+from pathlib import Path
+import signal
+import sys
+
+import yaml
+
+from paths import ROOT, WORKSPACE
+
+UI_PYTHON = "/usr/bin/python3"    # System Tk supports Korean fonts (same as collect_data)
+
+
+def load_config(path):
+    config = yaml.safe_load(path.read_text())
+    residual = config["residual"]
+    for name, value in [("control_hz", config["control_hz"]),
+                        ("residual.max_step_mm", residual["max_step_mm"]),
+                        ("residual.max_offset_mm", residual["max_offset_mm"])]:
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"{name}은 0보다 커야 합니다: {value}")
+    config["session_root"] = str((path.parent / config["session_root"]).resolve())
+    return config
+
+
+def load_teleop_settings(session):
+    """GELLO settings, with the gripper and arm-hold behaviour used for data collection."""
+    import main as gello_workflow
+
+    settings = gello_workflow.load_settings(WORKSPACE / "gello_cali/config.yaml")
+    collection = yaml.safe_load((WORKSPACE / "collect_data/config.yaml").read_text())
+    settings["gripper_signal"] = collection["gripper_signal"]
+    settings["gello_arm_hold"] = collection["gello_arm_hold"]
+    settings["output_root"] = str(session / "teleop")
+    settings["verification"]["collection_managed"] = True    # teleop_flow handles the record button
+    return settings
+
+
+def route_robot_through_assist(verification):
+    """Make the robot node listen to the assist node instead of GELLO.
+
+    A ROS remap (rather than a new action_topic) keeps the existing latest-only QoS,
+    which is selected by the original topic name.
+    """
+    original_arguments = verification.robot_arguments
+    remap = "/gello/joint_command:=/teleassist/joint_command"
+    verification.robot_arguments = lambda: original_arguments() + ["-r", remap]
+
+
+class Session:
+    """One run: its folder, its helper processes and the state shown in the UI."""
+
+    def __init__(self, config):
+        self.folder = Path(config["session_root"]) / datetime.now().strftime("%Y%m%d_%H%M%S")
+        self.folder.mkdir(parents=True)
+        self.config_path = self.write_yaml("config.yaml", config)
+        self.stop_requested = False
+
+    def write_yaml(self, name, value):
+        path = self.folder / name
+        path.write_text(yaml.safe_dump(value, allow_unicode=True, sort_keys=False))
+        return path
+
+    def show(self, phase, error=""):
+        path = self.folder / "ui_state.json"
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"phase": phase, "error": error}, ensure_ascii=False))
+        temporary.replace(path)
+
+    def start(self, script, *arguments, python=sys.executable):
+        import verification
+        command = [python, "-B", "-u", str(ROOT / "src" / script), *map(str, arguments)]
+        return verification.Child(command, self.folder / f"{Path(script).stem}.log", env=dict(os.environ))
+
+    def flow_error(self):
+        path = self.folder / "episode_flow.json"
+        return json.loads(path.read_text())["error"] if path.is_file() else ""
+
+    def teleop(self, settings, result):
+        """Runs after HOME: GELLO + robot node (existing) with our two nodes beside them."""
+        import verification
+        from joint_transport import joint_profile
+
+        children = [self.start("assist_node.py", "--config", self.config_path,
+                               "--joint-profile", joint_profile(settings),
+                               "--log", self.folder / "signals.jsonl")]
+        previous_handler = signal.getsignal(signal.SIGINT)
+
+        def stop_children():
+            while children:
+                children.pop().stop()    # teleop_flow first: it turns following off
+
+        def on_ready(result, state):
+            settings_path = self.write_yaml("teleop_settings.yaml", settings)
+            children.append(self.start("teleop_flow.py", "--settings", settings_path,
+                                       "--session", self.folder))
+            signal.signal(signal.SIGINT, lambda *_: setattr(self, "stop_requested", True))
+            self.show("running")
+            print("준비 완료. GELLO 자세를 맞추고 record 버튼으로 시작하세요. 종료: UI 버튼 또는 Ctrl+C", flush=True)
+
+        def on_status(state):
+            if self.stop_requested or (self.folder / "ui_exit.request").exists():
+                self.show("finalizing")
+                stop_children()
+                raise KeyboardInterrupt    # The normal way to end run_verification
+            for child in children:
+                child.check()
+
+        try:
+            return verification.run_verification(settings, result, on_ready, on_status)
+        finally:
+            signal.signal(signal.SIGINT, previous_handler)
+            stop_children()
+
+
+def run(config):
+    import main as gello_workflow
+    import verification
+    from episode_flow import require_backend
+
+    gello_workflow.ensure_motion_allowed()
+    session = Session(config)
+    print(f"세션: {session.folder}", flush=True)
+    session.show("preparing")
+    session.start("ui.py", "--session", session.folder, python=UI_PYTHON)
+    try:
+        settings = load_teleop_settings(session.folder)
+        require_backend(settings)
+        route_robot_through_assist(verification)
+        gello_workflow.run_workflow(settings, "verify", verifier=session.teleop)
+    except KeyboardInterrupt:
+        session.show("closed")
+        raise
+    except Exception as exc:
+        session.show("error", session.flow_error() or str(exc))    # The window stays open
+        raise
+    session.show("closed")
+    print(f"기록 완료. 측정 결과: ./run.sh report {session.folder}", flush=True)
+
+
+def run_tests():
+    import unittest
+    suite = unittest.defaultTestLoader.discover(str(ROOT / "src/tests"))
+    return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description="GELLO teleop + residual policy")
+    parser.add_argument("command", nargs="?", default="run", choices=["run", "report", "test"])
+    parser.add_argument("session", nargs="?", type=Path, help="report할 세션 폴더 (기본: 최근 세션)")
+    args = parser.parse_args()
+    if args.command == "test":
+        return run_tests()
+    config = load_config(ROOT / "config.yaml")
+    if args.command == "report":
+        from report import print_report
+        print_report(args.session or max(Path(config["session_root"]).iterdir()))
+    else:
+        run(config)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except Exception as exc:
+        print("ERROR:", exc, file=sys.stderr)
+        sys.exit(2)

@@ -1,0 +1,106 @@
+# teleassist 설계 (2026-12-14)
+
+논의로 정한 설계안입니다. 1단계 중 residual 0 통과·기록 노드까지 구현했고, 로봇 실험은 아직입니다. 사용법은 [src/README.md](src/README.md), 현재 상태와 다음 할 일은 [HANDOFF.md](HANDOFF.md)에 있습니다.
+표기: **[확정]** 정한 것 / **[제안]** 시작값, 실험으로 조정 / **[미정]** 아직 안 정함
+
+## 1. 목표
+
+- [확정] teleop 중 항상 켜져 있는 residual policy. 실행 액션 = 사람 액션 + 작은 residual.
+- [확정] 시뮬레이터 없이 실제 로봇에서 teleop하면서 온라인으로 학습한다.
+- [확정] 목적은 조종 보조다. 데이터 품질 향상이 주목적인 DI와 다르다.
+- [확정] 최종 목표는 task가 정해지지 않은 play data로 학습해, 잡기 같은 공통 low-level skill을 익힌 task-agnostic controller를 만드는 것. 이후 VLA나 Agent policy에 붙인다.
+- 이상적인 모습: 사람이 팔을 물체 근처로 가져가면 residual이 알아서 잡고 든다. 의도와 다르면 사람이 살짝 신호를 주고, residual이 거기에 맞춘다.
+- [확정] 주도권 스케줄, 모드 전환, 지시 대기 상태는 두지 않는다. residual 최대 크기는 작게 고정하고 큰 움직임은 사람만 만든다.
+
+## 2. 기준 연구
+
+- 베이스라인: Robotic Data Inoculation (DI), arXiv 2610.39054, https://data-inoculation.github.io/
+  - SpaceMouse, Franka, 10 Hz, EE delta. residual은 0.5초마다 예측해 5 step 유지, gripper에는 없음.
+  - 고정 ResNet-18, SAC 계열 off-policy RL, sparse reward(목표 도달 전 -1), γ=0.97.
+  - TD target의 다음 사람 액션은 사람을 모방한 BC 모델 π_β에서 뽑는다.
+  - 공개 코드는 찾지 못했다.
+- Residual Copilot, arXiv 2603.17016: GELLO + residual, 단 시뮬레이터에서 PPO로 학습.
+- play data 기반 보조의 선행 연구는 아직 찾아보지 않았다. [미정]
+
+## 3. 제어
+
+```
+ã_t = a^h_t + Δ_t
+```
+
+- [확정] 시작은 GELLO + Franka, 나중에 YAM-YAM leader arm.
+- [확정] 사람 조종은 GELLO의 joint 방식을 유지한다. EE delta로 바꾸지 않는다.
+- [제안] residual은 EE 공간에서 예측하고 Jacobian으로 joint에 누적한다.
+
+```
+b     ← b + J⁺ Δx
+q_cmd = q_gello + b
+a^h   = J · Δq_gello      (보상·critic에 쓰는 사람 액션)
+```
+
+- [확정] GELLO 명령은 기존처럼 절대 joint position으로 보낸다. b는 중간 노드가 기억해 매번 더한다.
+- [제안] b의 EE 누적 거리 상한 30 mm. 관절별 상한은 0.2 rad.
+- [제안] 누적된 b를 없애는 재정렬용 clutch. [미정] 입력 방법: GELLO 버튼 3개는 이미 쓰고 있다.
+  현재는 추종을 끌 때만 b를 0으로 만든다.
+- [제안] residual 최대 약 3 mm/step에서 시작하고 1/3/5 mm를 비교.
+- [제안] gripper는 open/hold/close로 예측하고 사람 입력이 우선.
+  현재 GELLO gripper 값은 0 / 0.5(절반 열림) / 1의 절대 위치라서, 값이 바뀐 순간만 사람 개입으로 본다.
+- [제안] residual은 기존 관측 주기와 같은 15 Hz로 매 step 예측한다. 탐색 노이즈만 3–5 step 유지.
+
+## 4. 보상 (1단계)
+
+```
+r_t     = −c_{t+1} − β · p_t
+c_{t+1} = 1[ ‖a^h_{t+1}‖ > ε ]          (gripper 입력이 바뀌어도 1)
+p_t     = (‖Δ_t‖ / Δmax) · max(0, −cos(Δ_t, ā^h_t))
+ā^h_t   = mean(a^h_{t+1} .. a^h_{t+k})   (‖ā^h_t‖ < ε 이면 p_t = 0)
+```
+
+- c: 사람이 조종한 시간. 사람이 가만히 있으면 로봇이 잘하고 있다는 뜻으로 본다.
+- p: residual이 직후의 사람 움직임과 반대 방향이었을 때의 벌점.
+- [제안] k=3–5, β=0.5–1, γ=0.97–0.99. ε은 GELLO의 손떨림을 측정해서 정한다.
+- [제안] cos은 위치 3축으로 먼저 계산한다. p_t는 미래 k step이 필요하므로 버퍼에 k step 늦게 넣는다.
+- [제안] gripper 벌점은 k step 안에 사람이 되돌렸을 때 준다.
+- [제안] 떨림이 있으면 −λ_s‖Δ_t − Δ_{t−1}‖²를 추가한다.
+- teleop이 아닌 시간은 데이터에서 뺀다.
+
+## 5. 입출력
+
+- [확정] 영상은 손목 카메라 한 대만 쓴다.
+- [확정] 첫 버전은 왼쪽 흑백 이미지를 3채널로 복사해 고정 ResNet-18에 넣는다.
+- [제안] 저장은 ZED 좌우 RGB 원본(SVO)으로 해 나중에 흑백·depth를 만들 수 있게 한다.
+- [제안] 컬러로 받아 actor 입력 직전에 흑백으로 바꾼다. 전체 화면을 비율대로 224×224에 맞추고 남는 곳은 검게 채운다.
+- 잡기 전 정렬이 안 되면 ResNet의 평균내기 전 7×7 특징맵을 먼저 써보고, 그래도 안 되면 depth로 넘어간다.
+
+| | 입력 | 출력 |
+|---|---|---|
+| Actor | 영상 특징 512, proprio, 최근 실행 액션 5개, (현재 사람 액션은 선택, ablation) | 위치 3 + gripper 1 (이후 회전 3 추가) |
+| Critic | obs, 액션 히스토리, a^h와 Δ를 **따로** | Q |
+
+critic에 합친 액션만 넣지 않는 이유는 벌점 p가 Δ 자체에 달려 있기 때문이다.
+
+## 6. 학습
+
+- [제안] FlashSAC(arXiv 2604.04539, github.com/Holiday-Robot/FlashSAC)로 시작하고, 안 되면 critic 10개 SAC.
+  실제 로봇 온라인 학습에서는 검증된 적이 없다.
+- [제안] 최소 버퍼 500–1000, UTD 1 이상, batch 256–512, 낮은 target entropy, 고정 lr.
+- [제안] 출력층은 0으로 초기화해 처음에는 residual이 없게 한다.
+- [제안] TD target의 다음 사람 액션은 기록된 값, residual은 현재 policy에서 새로 샘플링. π_β 방식은 ablation.
+- [제안] 사람 액션, residual, 실행 액션을 따로 저장한다.
+- [제안] actor와 learner를 비동기로 돌린다.
+- [제안] 로봇에 올리기 전에 간단한 시뮬레이션과 스크립트 사람으로 코드와 보상을 검증한다. (학습용이 아니라 검증용)
+
+## 7. 단계와 평가
+
+1. 조종 시간 + alignment 벌점
+2. gripper 이벤트 기준의 skill 완료 시간 추가 (빠른 동작용)
+3. 사람 의도가 바뀌는 지점을 skill 경계로 사용
+
+평가 [제안]: 물체 5개 옮기기 같은 고정 작업에서 조종 시간, 전체 시간, NASA-TLX.
+
+## 8. 미정
+
+- play data에서 skill 경계와 time reward를 정의하는 법. alignment 벌점이 튀는 지점은 학습이 진행되면 사라지고 policy가 악용할 수도 있다. 대안은 사람 명령 변화 + gripper 이벤트.
+- 흑백 이후 depth로 바꿀지.
+- VLA·Agent에 붙일 때 입력 분포가 사람과 다른 문제.
+- play data 기반 보조의 참신성.
