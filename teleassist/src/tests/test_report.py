@@ -1,8 +1,13 @@
+import contextlib
+import io
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
 import numpy as np
 
-from report import stillest_window, tracking
+from report import save_report, stillest_window, tracking
 
 
 class ReportTests(unittest.TestCase):
@@ -22,6 +27,19 @@ class ReportTests(unittest.TestCase):
         motion = np.where((times >= 8) & (times < 14), 0.1, 5.0)
         self.assertAlmostEqual(stillest_window(times, motion).max(), 0.1)
         self.assertIsNone(stillest_window(times[:30], motion[:30]))
+
+    def test_report_is_saved_even_when_following_was_never_started(self):
+        with tempfile.TemporaryDirectory() as root:
+            session = Path(root) / "20260101_000000"
+            session.mkdir()
+            (session / "config.yaml").write_text("control_hz: 15.0\nresidual: {max_step_mm: 3.0}\n")
+            for records in ([], [{"kind": "command", "t": t, "command": [0.0] * 8} for t in (0.0, 0.02, 0.04)]):
+                (session / "signals.jsonl").write_text("\n".join(map(json.dumps, records)))
+                with contextlib.redirect_stdout(io.StringIO()):
+                    save_report(session, Path(root) / "reports")
+                saved = (Path(root) / "reports/20260101_000000.txt").read_text()
+                self.assertIn("추종 구간이 없어", saved)
+            self.assertIn("50.0 Hz", saved)
 
 
 if __name__ == "__main__":

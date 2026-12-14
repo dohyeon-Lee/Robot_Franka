@@ -3,9 +3,12 @@ from collections import defaultdict
 import json
 
 import numpy as np
+import yaml
 
 from kinematics import FrankaArm
+from paths import ROOT
 
+REPORTS = ROOT / "reports"
 STILL_WINDOW_S = 5.0
 MAX_COMMAND_GAP_S = 0.3    # A longer gap means following was turned off
 
@@ -67,30 +70,42 @@ def ee_model_mismatch_mm(state):
     return np.linalg.norm(offsets - np.median(offsets, axis=0), axis=1).max() * 1000
 
 
-def print_report(session):
+def summary(session):
     signals = load_signals(session)
-    print(f"세션: {session}")
+    config = yaml.safe_load((session / "config.yaml").read_text())
+    lines = [f"세션              {session.name}",
+             f"설정              {config['control_hz']:g} Hz, residual {config['residual']}"]
 
-    if "command" in signals:
+    if len(signals.get("command", {}).get("t", [])) > 1:
         rate = message_rate(signals["command"]["t"])
-        print(f"GELLO 수신 주기   {rate['hz']:.1f} Hz, 최대 공백 {rate['max_gap_ms']:.0f} ms")
+        lines.append(f"GELLO 수신 주기   {rate['hz']:.1f} Hz, 최대 공백 {rate['max_gap_ms']:.0f} ms")
     if "state" in signals:
         mismatch = ee_model_mismatch_mm(signals["state"])
-        print(f"EE 모델 차이      최대 {mismatch:.2f} mm (1 mm를 크게 넘으면 Jacobian 기준점 확인)")
+        lines.append(f"EE 모델 차이      최대 {mismatch:.2f} mm (1 mm를 크게 넘으면 Jacobian 기준점 확인)")
     if "step" not in signals or "applied" not in signals:
-        print("추종 구간이 없어 손떨림과 추종 오차는 계산하지 않았습니다.")
-        return
+        return lines + ["추종 구간이 없어 손떨림과 추종 오차는 계산하지 않았습니다."]
 
     step = signals["step"]
+    lines.append(f"추종 시간         {len(step['t']) / config['control_hz']:.0f}초")
     still = stillest_window(step["t"], np.linalg.norm(step["human_motion"], axis=1) * 1000)
     if still is None:
-        print(f"손떨림            추종 시간이 {STILL_WINDOW_S:.0f}초보다 짧아 계산하지 않음")
+        lines.append(f"손떨림            추종 시간이 {STILL_WINDOW_S:.0f}초보다 짧아 계산하지 않음")
     else:
-        print(f"손떨림            중앙값 {np.median(still):.2f}, 99% {np.percentile(still, 99):.2f} mm/step"
-              f" (가장 조용한 {STILL_WINDOW_S:.0f}초)")
+        lines.append(f"손떨림            중앙값 {np.median(still):.2f}, 99% {np.percentile(still, 99):.2f} mm/step"
+                     f" (가장 조용한 {STILL_WINDOW_S:.0f}초)")
     result = tracking(signals["applied"], signals["state"])
     if result is not None:
         errors = " ".join(f"{value:.4f}" for value in result["error_rad"])
-        print(f"로봇 지연         {result['delay_ms']:.0f} ms")
-        print(f"지연 보정 후 오차 J1..J7 {errors} rad")
-    print(f"residual 누적     최대 {np.abs(step['b']).max():.4f} rad")
+        lines.append(f"로봇 지연         {result['delay_ms']:.0f} ms")
+        lines.append(f"지연 보정 후 오차 J1..J7 {errors} rad")
+    lines.append(f"residual 누적     최대 {np.abs(step['b']).max():.4f} rad")
+    return lines
+
+
+def save_report(session, folder=REPORTS):
+    """Print the summary and keep it in a folder that is tracked by git."""
+    text = "\n".join(summary(session))
+    folder.mkdir(exist_ok=True)
+    path = folder / f"{session.name}.txt"
+    path.write_text(text + "\n")
+    print(f"{text}\n저장: {path}", flush=True)

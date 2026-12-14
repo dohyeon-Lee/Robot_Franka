@@ -12,6 +12,7 @@ import sys
 import yaml
 
 from paths import ROOT, WORKSPACE
+from report import save_report
 
 UI_PYTHON = "/usr/bin/python3"    # System Tk supports Korean fonts (same as collect_data)
 
@@ -140,7 +141,7 @@ def run(config):
         session.show("error", session.flow_error() or str(exc))    # The window stays open
         raise
     session.show("closed")
-    print(f"기록 완료. 측정 결과: ./run.sh report {session.folder}", flush=True)
+    save_report(session.folder)
 
 
 def run_tests():
@@ -158,8 +159,7 @@ def main():
         return run_tests()
     config = load_config(ROOT / "config.yaml")
     if args.command == "report":
-        from report import print_report
-        print_report(args.session or max(Path(config["session_root"]).iterdir()))
+        save_report(args.session or max(Path(config["session_root"]).iterdir()))
     else:
         run(config)
     return 0

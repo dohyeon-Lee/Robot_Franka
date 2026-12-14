@@ -12,8 +12,10 @@ NUC에서 `~/dohyeon/start_server.sh`를 켜고, 다른 수집·추론은 종료
 cd /home/rllab2/dohyeon/Robot_Franka/teleassist
 ./run.sh test     # 로봇 없이 검사
 ./run.sh          # UI 열기 → HOME → record 버튼으로 시작/정지. 종료는 UI 버튼 또는 Ctrl+C
-./run.sh report   # 최근 세션의 측정 결과
+./run.sh report   # 최근 세션의 측정 결과를 다시 계산
 ```
+
+정상 종료하면 측정 결과가 화면에 나오고 `teleassist/reports/<세션>.txt`에 저장됩니다. 이 폴더는 git에 포함되므로 push하면 다른 곳에서도 볼 수 있습니다. 원본 기록(`datasets/`)은 포함되지 않습니다.
 
 첫 측정은 추종 ON 상태에서 GELLO를 10초쯤 가만히 들고 있다가, 평소처럼 1분 정도 움직이면 됩니다.
 
