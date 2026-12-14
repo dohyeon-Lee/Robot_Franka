@@ -12,8 +12,8 @@ IMITATE_AHEAD = 3             # The motion that follows an observation, averaged
 OPPOSITION_WEIGHT = 0.5
 TRIGGER_COST = 5.0            # One pull counts like 1/3 s of steering
 MOVING = (0.0015, np.radians(0.7))
-WARMUP, CRITIC_ONLY, UPDATES_PER_STEP, BATCH = 1000, 500, 2, 256
-NOISE = np.array([0.005] * 3 + [np.radians(2)] * 3)
+WARMUP, CRITIC_ONLY, BATCH = 1000, 500, 256
+RECENT = 4500                 # Steps (5 min) that make up half of a batch with `recent: true`
 HISTORY_BLOCKS = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 10), (10, 15), (15, 30)]    # Steps back
 
 
@@ -64,12 +64,13 @@ class Observer:
 class Noise:
     """Walks between random points near zero, so it never pushes the robot away for good."""
 
-    def __init__(self, random):
+    def __init__(self, random, millimetres):
+        self.size = np.array([millimetres / 1000] * 3 + [np.radians(0.4 * millimetres)] * 3)
         self.random, self.position, self.target, self.left = random, np.zeros(6), np.zeros(6), 0
 
     def step(self):
         if self.left == 0:
-            self.target, self.left = self.random.normal(0, NOISE), self.random.integers(3, 9)
+            self.target, self.left = self.random.normal(0, 1, 6) * self.size, self.random.integers(3, 9)
         step = (self.target - self.position) / self.left
         step = np.concatenate([limit(step[:3], MAX_STEP[0]), limit(step[3:], MAX_STEP[3])])
         self.position, self.left = self.position + step, self.left - 1
@@ -79,19 +80,22 @@ class Noise:
 class Memory:
     """Rows in time order. Transition i: observation i, action in row i+1, judged by rows i+2 and later."""
 
-    def __init__(self, size, capacity, move_cost):
-        self.move_cost, self.count, self.choices = move_cost, 0, []
+    def __init__(self, size, capacity, settings):
+        self.move_cost, self.recent = settings["move_cost"], settings["recent"]
+        self.clean = settings["clean_target"]
+        self.count, self.choices = 0, []
         self.observation = np.zeros((capacity, size), np.float32)
-        self.human, self.action, self.executed = np.zeros((3, capacity, 7), np.float32)
+        self.human, self.action, self.wanted = np.zeros((3, capacity, 7), np.float32)
         self.requested, self.episode, self.reward = np.zeros((3, capacity), np.float32)
         self.policy_change = None     # Row in which the policy last changed the gripper
 
-    def add(self, observation, result, requested, episode):
+    def add(self, observation, result, requested, noise, episode):
         i = self.count
         self.observation[i] = observation
         self.human[i] = np.append(result["human"] / MAX_STEP, result["pull"])
         self.action[i] = np.append(result["residual"] / MAX_STEP, result["closed"])
-        self.executed[i] = np.append(result["total"] / MAX_STEP, result["closed"])
+        # What really happened, human and residual together, is what the policy should do by itself.
+        self.wanted[i] = np.append((result["total"] - self.clean * noise) / MAX_STEP, result["closed"])
         self.requested[i] = np.mean((requested / MAX_STEP) ** 2) * 3
         self.episode[i] = episode
         if result["changed_by"] == "policy":
@@ -99,7 +103,7 @@ class Memory:
         elif result["changed_by"] == "human":
             # What the human undid was never right: imitate the corrected gripper instead.
             if self.policy_change is not None and self.episode[self.policy_change] == episode:
-                self.executed[self.policy_change:i, 6] = result["closed"]
+                self.wanted[self.policy_change:i, 6] = result["closed"]
             self.policy_change = None
         self.count += 1
         decision = i - LOOKAHEAD - 1
@@ -120,13 +124,16 @@ class Memory:
                  + self.move_cost * self.requested[i + 1])
 
     def sample(self, random):
-        i = np.array(self.choices)[random.integers(len(self.choices), size=BATCH)]
-        executed = np.mean([self.executed[i + 1 + k] for k in range(IMITATE_AHEAD)], axis=0)
-        executed[:, 6] = self.executed[i + IMITATE_AHEAD, 6]
+        oldest = np.zeros(BATCH, int)
+        if self.recent:
+            oldest[::2] = max(0, len(self.choices) - RECENT)
+        i = np.array(self.choices)[random.integers(oldest, len(self.choices))]
+        wanted = np.mean([self.wanted[i + 1 + k] for k in range(IMITATE_AHEAD)], axis=0)
+        wanted[:, 6] = self.wanted[i + IMITATE_AHEAD, 6]
         scale = (1 - GAMMA) * RETURN_RANGE / (1 + OPPOSITION_WEIGHT)
         batch = {"observation": self.observation[i], "next_observation": self.observation[i + 1],
                  "human": self.human[i + 1], "next_human": self.human[i + 2],
-                 "action": self.action[i + 1], "executed": executed, "reward": scale * self.reward[i]}
+                 "action": self.action[i + 1], "wanted": wanted, "reward": scale * self.reward[i]}
         return {name: torch.from_numpy(np.asarray(value, np.float32)) for name, value in batch.items()}
 
 
@@ -170,10 +177,10 @@ def train(settings, steps, eval_every, seed, report=print):
     torch.manual_seed(seed)
     torch.set_num_threads(2)
     random = np.random.default_rng(seed)
-    world, observer, noise = World(settings["max_offset"], seed), Observer(settings), Noise(random)
+    world, observer, noise = World(settings["max_offset"], seed), Observer(settings), Noise(random, settings["noise_mm"])
     agent = Agent(observer.size, settings["imitation"], settings["rl"], observer.human_slice,
                   settings["human_input"] == "masked")
-    memory = Memory(observer.size, steps + 1, settings["move_cost"])
+    memory = Memory(observer.size, steps + 1, settings)
     curve, films, episode, observation = [], [], 0, observer.vector(world)
     for count in range(steps + 1):
         if count % eval_every == 0:
@@ -188,11 +195,12 @@ def train(settings, steps, eval_every, seed, report=print):
             episode += 1
             observation = observer.vector(world)
         residual, gripper = decide(agent, observation)
-        requested = residual + noise.step()
+        wiggle = noise.step()
+        requested = residual + wiggle
         result = world.step(requested, gripper)
         observer.add(result)
         observation = observer.vector(world)
-        memory.add(observation, result, requested, episode)
-        while len(memory.choices) > WARMUP and agent.updates < UPDATES_PER_STEP * (len(memory.choices) - WARMUP):
+        memory.add(observation, result, requested, wiggle, episode)
+        while len(memory.choices) > WARMUP and agent.updates < settings["updates"] * (len(memory.choices) - WARMUP):
             agent.update(memory.sample(random), train_actor=agent.updates >= CRITIC_ONLY)
     return agent, curve, films

@@ -10,8 +10,6 @@ GAMMA = 0.97
 BINS = 101
 RETURN_RANGE = 5.0
 TARGET_ENTROPY = 0.5 * 7 * math.log(2 * math.pi * math.e * 0.15**2)
-# Fractions of the largest step: three axes together never exceed 5 mm or 2 degrees.
-ACTION_SCALE = torch.tensor([1 / math.sqrt(3)] * 6 + [1.0])
 SATURATION = 1.5
 
 
@@ -21,7 +19,10 @@ def mlp(inputs, hidden, outputs):
 
 
 class Actor(nn.Module):
-    """Observation -> residual (6) and gripper (1), all starting at exactly zero."""
+    """Observation -> residual (6) and gripper (1) in [-1, 1], all starting at exactly zero.
+
+    The world shortens a motion longer than 5 mm or 2 degrees but keeps its direction.
+    """
 
     def __init__(self, observation_size, hidden=256):
         super().__init__()
@@ -30,14 +31,14 @@ class Actor(nn.Module):
         nn.init.zeros_(self.network[-1].bias)
 
     def forward(self, observation):
-        return ACTION_SCALE * torch.tanh(self.network(observation)[..., :7])
+        return torch.tanh(self.network(observation)[..., :7])
 
     def sample(self, observation):
         mean, log_std = self.network(observation).chunk(2, dim=-1)
         normal = torch.distributions.Normal(mean, (-5 + 5 * torch.sigmoid(log_std)).exp())
         raw = normal.rsample()
         log_prob = normal.log_prob(raw) - 2 * (math.log(2) - raw - F.softplus(-2 * raw))
-        return ACTION_SCALE * torch.tanh(raw), log_prob.sum(-1), mean
+        return torch.tanh(raw), log_prob.sum(-1), mean
 
 
 class Critic(nn.Module):
@@ -119,8 +120,7 @@ class Agent:
             value = self.critic.mean(self.critic(batch["observation"], batch["human"], action)).min(0).values
             loss = loss + (self.log_temperature.exp().detach() * log_prob - value).mean()
         if self.imitation:
-            wanted = torch.maximum(torch.minimum(batch["executed"], ACTION_SCALE), -ACTION_SCALE)
-            loss = loss + self.imitation * F.mse_loss(ACTION_SCALE * torch.tanh(mean), wanted)
+            loss = loss + self.imitation * F.mse_loss(torch.tanh(mean), batch["wanted"].clamp(-1, 1))
         self.step(0, loss)
         self.critic.requires_grad_(True)
         normalise_weights(self.actor)

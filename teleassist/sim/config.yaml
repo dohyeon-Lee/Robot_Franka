@@ -9,6 +9,10 @@ base:                   # 기본 설정. compare는 여기서 한 가지씩만 �
   max_offset: none      # 누적 한도: none 또는 [m, 도]
   move_cost: 0.1        # 요청한 이동량에 매기는 비용
   imitation: 1.0        # 실제 이동(사람 + residual)을 따라 하는 loss의 크기. 0이면 끔
+  clean_target: false   # 모방 정답에서 탐색 노이즈를 뺌
+  recent: false         # 최근 5분의 데이터를 batch의 절반으로
+  updates: 2            # step마다 학습 횟수
+  noise_mm: 5           # 탐색 노이즈 크기 (회전은 5 mm일 때 2도)
   rl: true              # false면 모방만
   history_s: 2.0        # 실제 액션을 기억하는 시간: 2.0 또는 0.33
   human_input: none     # 사람 신호 입력: none, always, masked(학습 때 절반을 가림)
