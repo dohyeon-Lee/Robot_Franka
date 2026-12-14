@@ -1,0 +1,78 @@
+# Copy to config.yaml and configure for this computer. Keep credentials in ignored local files.
+paths:
+  predictor_checkpoint: checkpoints/skillvla_predictor_uvletterbox_ep1_ft010000
+  vsa_checkpoint: checkpoints/skillvla_vsa_frozenexpert_ep1_ft015000
+  inference_env: ../envs/dohyeon_pi05
+  tokenizer: .cache/tokenizer
+  tokenizer_cache: /home/rllab2/.cache/huggingface/hub/models--google--paligemma-3b-pt-224
+  lerobot_source: ../../Skill_Boundary_Detector/lerobot
+  libero_eval_source: ../../Skill_Boundary_Detector/lerobot/skillVLA/libero/configs/train_skillVLA/PT/eval/src/run_eval.py
+  openpi_source: /home/rllab2/jellyho/openpi
+  sample_dataset: ../convert_data/data/coffee_making_v2_noops
+  pi05_config: ../policy_inference/config.yaml
+  reference_demo: .cache/reference_demo/ep18
+policy:
+  device: cuda
+  instruction: Brew a cup of coffee using the coffee maker.
+  control_hz: 15.0
+  max_steps: 3000
+  image_width: 320
+  image_height: 180
+  observation_max_age_s: 1.0
+  server_host: 127.0.0.1
+  server_port: 8016
+  actions_per_chunk: 1
+  record_video: true
+  record_overlay_video: true
+  gripper_max_closure: 1.0
+  startup_filter:
+    hold_s: 0.0
+    ramp_s: 2.0
+skill:
+  predictor_uv_coordinate_frame_override: auto
+  n_action_steps: 15
+  end_threshold: 0.8
+  termination_consecutive_steps: 1
+  min_skill_steps: 5
+  max_skill_length: 1000
+  immediate_replan_on_skill_end: true
+  reject_same_skill_transition: false
+robot:
+  nuc_endpoint: tcp://192.168.0.127:4242
+  initialize_if_fresh: true
+  home_on_start: true
+  align_first_pose: false
+  home_joints_rad:
+  - 0.0
+  - -0.6283185307
+  - 0.0
+  - -2.5132741229
+  - 0.0
+  - 1.8849555922
+  - 0.0
+  arrival_tolerance_rad: 0.06
+  max_original_target_error_rad: 0.2
+  state_max_age_s: 1.0
+  rpc_timeout_s: 2.0
+  max_lateness_s: 0.5
+transfer:
+  ignore_proxy: true
+  disable_xet: true
+diagnostics:
+  sample_frames:
+  - 0
+  - 30
+  - 90
+  - 180
+viewer:
+  reference_demo:
+    enabled: true
+    alpha: 0.5
+  uv_coordinate_frame: auto
+  enabled: true
+  open_browser: true
+  fullscreen: true
+  port: 8017
+  fps: 10
+  max_width: 960
+  full_skill_trajectory: true

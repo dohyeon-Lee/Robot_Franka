@@ -1,0 +1,28 @@
+# Source in a new terminal: source /home/rllab2/dohyeon/Robot_Franka/activate.sh
+# Applies to this shell only. Does not change ~/.bashrc or Conda configuration.
+_dohyeon_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+export CONDA_REGISTER_ENVS=false
+export CONDA_ENVS_PATH="$_dohyeon_root/envs"
+export CONDA_PKGS_DIRS="$_dohyeon_root/.cache/conda/pkgs"
+export XDG_CACHE_HOME="$_dohyeon_root/.cache"
+export PIP_CACHE_DIR="$_dohyeon_root/.cache/pip"
+export TMPDIR="$_dohyeon_root/.cache/tmp"
+export HF_HOME="$_dohyeon_root/.cache/huggingface"
+export HF_HUB_CACHE="$HF_HOME/hub"
+export HUGGINGFACE_HUB_CACHE="$HF_HUB_CACHE"
+export TORCH_HOME="$_dohyeon_root/.cache/torch"
+export MPLCONFIGDIR="$_dohyeon_root/.cache/matplotlib"
+export NUMBA_CACHE_DIR="$_dohyeon_root/.cache/numba"
+export CUDA_CACHE_PATH="$_dohyeon_root/.cache/cuda"
+export ROS_LOG_DIR="$_dohyeon_root/.cache/ros/log"
+export PYTHONDONTWRITEBYTECODE=1
+source /home/rllab2/miniconda3/etc/profile.d/conda.sh || return
+conda activate "$_dohyeon_root/envs/dohyeon_droid" || return
+source /opt/ros/humble/setup.bash || return
+export ROS_DOMAIN_ID=1
+export DROID_REPO_ROOT="$_dohyeon_root/droid"
+case ":$PATH:" in
+    *":$_dohyeon_root/_support/bin:"*) ;;
+    *) export PATH="$_dohyeon_root/_support/bin:$PATH" ;;
+esac
+unset _dohyeon_root

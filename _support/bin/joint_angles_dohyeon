@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -e
+_dohyeon_entry_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$_dohyeon_entry_root/activate.sh"
+exec "$CONDA_PREFIX/bin/python" "$_dohyeon_entry_root/_support/tools/joint_angles.py" "$@"

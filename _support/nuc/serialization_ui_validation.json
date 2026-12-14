@@ -1,0 +1,9 @@
+{
+  "nuc_tests": 16,
+  "collection_tests": 32,
+  "gui_independent_switches": "passed",
+  "hardware_connections_created": 0,
+  "server_restarted": false,
+  "default_serialization": false,
+  "default_interpolation": true
+}

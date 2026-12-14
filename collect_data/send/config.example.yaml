@@ -1,0 +1,12 @@
+# Copy to config.yaml and configure for this computer. Keep credentials in ignored local files.
+hf:
+  repo_id: Dohyeon-Lee-02/SkillVLA
+  token: ''
+  path_in_repo: dataset_realworld
+dataset:
+  root: ../../datasets
+  names:
+  - coffee_making_v3
+transfer:
+  ignore_proxy: true
+  disable_xet: true

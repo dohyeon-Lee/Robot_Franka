@@ -1,0 +1,8 @@
+.cache/
+success_video/
+checkpoints/
+download_checkpoint/config.yaml
+download_checkpoint/joint_position.yaml
+download_checkpoint/play_pretrained_coffee_ft5k.yaml
+config.yaml
+__pycache__/

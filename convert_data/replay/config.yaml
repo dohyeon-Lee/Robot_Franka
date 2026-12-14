@@ -1,0 +1,47 @@
+dataset:
+  root: ../data/coffee_making_v2_noops
+  episode_index: 0
+
+replay:
+  # original: source.action.recorded의 절대 목표 관절각
+  # droid: action을 NUC의 공식 DROID joint_velocity 해석으로 실행
+  # droid_reconstruct: 저장 action+당시 측정각으로 목표 복원 후 현재 오차를 DROID 입력으로 변환
+  mode: original
+  # DROID 시작 램프 + 기록 측정 경로 이탈 감시를 적용해 실험합니다.
+  allow_open_loop_droid: true
+  # output: 필터링된 15Hz 학습 시간축 / source: 남아 있는 원본 timestamp의 간격 유지
+  timeline: output
+  speed: 1.0
+  gripper_enabled: true
+  startup_transition:
+    # --filter를 붙일 때만 적용. 옵션 없으면 초기 필터 OFF.
+    # original/droid_reconstruct: 첫 목표각까지 연결한 후 frame 0 재생.
+    # droid: 재생 초반 duration_s 동안 팔 action을 0→100%로 올림.
+    # 경로 비교에도 최대 duration_s만큼의 과거 자세 지연을 허용(0.2rad 위치 기준 유지).
+    # droid에서는 그리퍼 절대 위치를 곱하지 않으며, 아래 속도값은 목표각 연결에만 사용.
+    # 원본 데이터/프레임은 삭제하거나 0으로 덮어쓰지 않습니다.
+    duration_s: 2.0
+    max_joint_speed_rad_s: 0.15
+
+robot:
+  nuc_endpoint: tcp://192.168.0.127:4242
+  initialize_if_fresh: true
+  # 실행하면 HOME → 에피소드 첫 측정 자세 정렬 → 재생. 종료 시 현재 자세 유지.
+  home_on_start: true
+  align_first_pose: true
+  home_joints_rad: [0.0, -0.6283185307, 0.0, -2.5132741229, 0.0, 1.8849555922, 0.0]
+  arrival_tolerance_rad: 0.06
+  max_original_target_error_rad: 0.2
+  state_max_age_s: 1.0
+  rpc_timeout_s: 2.0
+  max_lateness_s: 0.5
+
+# ./run.sh check                        : 데이터/명령 검증만. NUC·카메라 연결 없음.
+# ./run.sh list                         : 에피소드 목록. 장치 연결 없음.
+# ./run.sh                             : YAML의 모드/에피소드로 실제 로봇 재생.
+# ./run.sh --mode original --episode 0 : 원본 절대 목표각 재생.
+# ./run.sh --mode droid --episode 0    : DROID 정규화 명령 재생.
+# ./run.sh --mode droid --episode 0 --filter : DROID 시작 램프 적용.
+# ./run.sh --mode droid_reconstruct --episode 0 : 목표 복원 후 DROID 제어 경로로 재생.
+# original/droid_reconstruct도 --filter를 붙이면 첫 목표 연결 적용.
+# 수집/보정/다른 replay를 종료하고, NUC의 ~/dohyeon/start_server.sh를 켜두세요.

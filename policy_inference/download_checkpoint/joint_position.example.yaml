@@ -1,0 +1,8 @@
+# Copy to joint_position.yaml and configure for this computer. Keep credentials in ignored local files.
+hf:
+  repo_id: Dohyeon-Lee-02/SkillVLA-checkpoints
+  path_in_repo: outputs_DROID/pi05_PT/bs16_coffee_making_v3_noops_from_pi05_droid_joint_position_idle/checkpoints/050000/pretrained_model
+  revision: d177d586815c97f370af38a0e713a3e3fccdb75c
+  token: ''
+  token_config: ../../collect_data/send/config.yaml
+output_dir: ../checkpoints/coffee_v3_joint_position_050000

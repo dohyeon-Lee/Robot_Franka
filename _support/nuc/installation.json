@@ -1,0 +1,26 @@
+{
+  "shared_sources_unchanged": {
+    "/home/droid/start_server.sh": "9882786721c2ffff1bf4c0ed904892eeb7982588ea3b5bb4b95a14a3fced73f6",
+    "/home/droid/droid/droid/franka/robot.py": "908c8433e832dc5c5edc0af2dc28cfa5da98e2912e6e0b9579ba814ed6301b1d",
+    "/home/droid/droid/scripts/server/run_server.py": "55b75426c7fc9fb55484ecc2cfac7e7faae861a192deeee129a57f8dbfe5cbc3"
+  },
+  "installed": {
+    "latest_joints.py": "5c42fa19913646aade48476a5aeeebb2d2ac35b2a099335b826497c6260ea532",
+    "run_server.py": "59e41db4c8a36385ab22de2add480ba6965b0133f5a88557911a60b6ddd6d030",
+    "README.md": "a02ce33ed362d01d67da701375400d62b4e508cb96349f0adae10bac3ffd9654",
+    "tests/test_latest_joints.py": "b5be8fda4df8b95c5ef4649cdc498c767d2f5e3f74171324b98f8dc46f5aedc8",
+    "tests/check_installed.py": "e647e889c4a26277947b10b2c9dd22a6623a64926d9d1594fc37c528ac921860",
+    "../start_server.sh": "601b94557da58bb65d94a1f4e000f840f8bd080a098f4c67868d8a67c986a768",
+    "reference.py": "e0d8723e544c4fac4bef005333b9b741145acb8f88bb97efb9fa50f95e9a02ef",
+    "interpolated_policy.py": "197e1e67890b46988f491aa94782822446bb27c10cbd6384fce860f906506e9f",
+    "smoothing.py": "98beaa663649430000a94ddd44432842730bc0386d6e5a3141a4f2c6cde7b482",
+    "tests/test_reference.py": "e993550a05963f1c67857d2015034a2a1d48601c8233e2de4f290350e8ebca7f",
+    "tests/check_policy.py": "20e56cb12db9908a972359e6ed07a923ba96f1764756e28fb32dabdf65ee8de4",
+    "collection_home.py": "e3544309befb68758a7a89e1c4c2f26083ac10dc0f7d947c46c53a340d5a0f91",
+    "tests/test_collection_home.py": "3fe6bcdb18cd519e21a583d5d983a9c991809d6f7ad64ccceb7bdaef1a27a48e",
+    "gain_defaults.py": "d9525bbba9ae72b883ebfff9ddc83409deb910c11650bd7b9610ad8e99d82cad",
+    "launch_robot.sh": "62ea128b098238f94aaea67b0058c972b00f71328da70b399d7678b86cca3bbd",
+    "quiet_live_logs.py": "ec0be8fd88bc8d47d9159ec2b225d56d04edeffca0b96ea22eb7b6085eba421a"
+  },
+  "interpolation_backup": "/home/droid/dohyeon/backups/before_interpolation_20261127_211031"
+}

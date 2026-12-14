@@ -1,0 +1,8 @@
+# Copy to play_pretrained_coffee_ft5k.yaml and configure for this computer. Keep credentials in ignored local files.
+hf:
+  repo_id: Dohyeon-Lee-02/SkillVLA-checkpoints
+  path_in_repo: outputs_DROID/pi05_FT/bs16_coffee_making_v3_noops_from_bs16_play_data_noops_from_pi05_droid_idle_100000_ep5_f9f1d0b1_idle/checkpoints/005000/pretrained_model
+  revision: 980a8f5fd7499809983a517fb4dd3cb97684cfe7
+  token: ''
+  token_config: ../../collect_data/send/config.yaml
+output_dir: ../checkpoints/coffee_v3_play_pt100k_ft005000

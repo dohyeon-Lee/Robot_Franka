@@ -1,0 +1,6 @@
+.cache/
+checkpoints/
+success_video/
+config.yaml
+download_checkpoint/config.yaml
+__pycache__/

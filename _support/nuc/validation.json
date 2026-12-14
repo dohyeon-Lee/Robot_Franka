@@ -1,0 +1,11 @@
+{
+  "nuc_python": "3.8.0",
+  "nuc_tests": 17,
+  "collection_tests": 26,
+  "ui_button_round_trip": "passed",
+  "off_torques_equal_original": true,
+  "hardware_connections_created": 0,
+  "server_restarted": false,
+  "default_interpolation": "on",
+  "time_constant_s": 0.02
+}

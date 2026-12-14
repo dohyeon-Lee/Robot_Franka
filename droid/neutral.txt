@@ -1,0 +1,13 @@
+[1] import droid.robot_env.RobotEnv
+    ok
+[2] RobotEnv(action_space=joint_position)
+    ok <class 'droid.robot_env.RobotEnv'>
+[3] read observation
+    keys ['camera_extrinsics', 'camera_intrinsics', 'camera_type', 'robot_state', 'timestamp']
+    q_rad [-0.0163, -0.649, 0.0198, -2.5552, 0.0238, 1.9131, 0.0337]
+    q_deg [-0.93, -37.19, 1.14, -146.4, 1.36, 109.61, 1.93]
+    gripper -0.001651957631111145
+[4] nudge joint 6 by 2.0 deg and back (slow=0.1, 20s each way)
+    back q_deg [-0.98, -37.19, 1.17, -146.66, 1.38, 109.62, 2.76]
+    ok
+ready for replay_droid.py

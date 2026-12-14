@@ -1,0 +1,6 @@
+{
+  "q7_to_horizontal_deg": -45.0,
+  "sim_gripper_z_deg": 45.0,
+  "dump_q7_delta_deg": -45.0,
+  "note": "Panda pose-bank q assumes Panda Hand. DroidRobotiq85Gripper is +45° about flange Z, so dumps and bank lookup add -45° to q7 (wrap 180° if the wrist saturates). That restores motion-code grip=horiz / grip=vert at the measured FR3 desk-neutral."
+}

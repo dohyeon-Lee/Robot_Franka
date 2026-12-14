@@ -1,0 +1,14 @@
+# Copy to config.yaml and configure for this computer. Keep credentials in ignored local files.
+hf:
+  repo_id: Dohyeon-Lee-02/SkillVLA-checkpoints
+  token: ''
+  token_config: ../../collect_data/send/config.yaml
+models:
+  predictor:
+    path_in_repo: outputs_DROID/skillVLA_FT/Predictor/bs16_FSQ333_delta_pose_actual_2000_ft_tcp150_pcpt_meanpt_36358f64c6_play_data_noops_joint_velocity_coffee_making_v3_noops_joint_velocity_predictor_uvletterbox_fullvlm_mode2_ep1_ids5c43cd9d_uvclip/checkpoints/010000/pretrained_model
+    revision: f472c260a6e23e6f14f556716a8bbf972978d952
+    output_dir: ../checkpoints/skillvla_predictor_uvletterbox_ep1_ft010000
+  vsa:
+    path_in_repo: outputs_DROID/skillVLA_FT/VSA/bs16_play_data_noops_FSQ333_actualpose_PT100k_coffee_making_v3_noops_ft_frozenexpert_skillbspline_ep1_id18_gcfalse_76294_attempt2/checkpoints/015000/pretrained_model
+    revision: 0bb157821e014cdb76000fcbb5afa53a9f0a9dbd
+    output_dir: ../checkpoints/skillvla_vsa_frozenexpert_ep1_ft015000

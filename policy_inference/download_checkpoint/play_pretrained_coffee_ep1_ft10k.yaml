@@ -1,0 +1,6 @@
+hf:
+  repo_id: Dohyeon-Lee-02/SkillVLA-checkpoints
+  token_config: ../../collect_data/send/config.yaml
+  path_in_repo: outputs_DROID/pi05_FT/bs16_coffee_making_v3_noops_from_play_PT100k_ep1_id18_ptstats_gc_L40S76276/checkpoints/010000/pretrained_model
+  revision: 380557e0cca64380ddc3ba09354973e0a3188391
+output_dir: ../checkpoints/coffee_v3_play_pt100k_ep1_id18_ft010000_ptstats
