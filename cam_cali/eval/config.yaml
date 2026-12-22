@@ -1,8 +1,8 @@
 # Independent evaluation; reads saved calibration, never recalibrates or applies it.
-calibration_config: /home/rllab2/dohyeon/Robot_Franka/cam_cali/config.yaml
+calibration_config: ../config.yaml
 # auto = result_file referenced by both currently applied camera entries.
 calibration_result: auto
-output_root: /home/rllab2/dohyeon/Robot_Franka/datasets/calibration/eef_eval_sessions
+output_root: ../../datasets/calibration/eef_eval_sessions
 view:
   max_width: 1100
   max_height: 760
@@ -19,7 +19,7 @@ view:
   # Set null to disable. This changes the overlay only, not robot control frames.
   tcp_offset_m: [0.0, 0.0, 0.150]
   tcp_offset_verified: false
-  tcp_offset_source: /home/rllab2/jwjh/franka/robot_platform/gripper/robotiq_2f85.py
+  tcp_offset_source: unverified_local_model
 motion:
   enabled: true
   home_on_start: true

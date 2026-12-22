@@ -1,7 +1,7 @@
 # SkillVLA real-robot evaluation
 
 ```bash
-cd /home/rllab2/dohyeon/Robot_Franka/skillVLA_inference
+cd ~/dohyeon/Robot_Franka/skillVLA_inference
 ./download_checkpoint/run.sh  # 다운로드 YAML에 지정한 모델 받기/이어받기/해시 검사
 ./run.sh check               # 장치 연결 없는 설정/코드 공간/명령 단위 검사
 ./run.sh smoke               # 저장 관측으로 두 모델 GPU 추론. 로봇 연결 없음

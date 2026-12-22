@@ -10,7 +10,7 @@ def main():
  for sig in [signal.SIGINT,signal.SIGTERM]:signal.signal(sig,lambda *_:alive.__setitem__(0,False))
  def status(value):
   path=folder/'live_status.json';tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps(value,ensure_ascii=False)+'\n');tmp.replace(path)
- root=Path('/home/rllab2/dohyeon/Robot_Franka');lock=(root/'.cache/collect_data.lock').open('a');camera=sl.Camera()
+ root=Path(__file__).resolve().parents[2];lock=(root/'.cache/collect_data.lock').open('a');camera=sl.Camera()
  try:
   fcntl.flock(lock,fcntl.LOCK_SH|fcntl.LOCK_NB)
   serial=int(json.loads((folder/'current_metadata.json').read_text())['cameras']['side_view_1_left']['serial'])

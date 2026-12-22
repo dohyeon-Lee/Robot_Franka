@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0,'/home/rllab2/dohyeon/Robot_Franka/gello_cali/src')
+sys.path.insert(0,str(Path(__file__).resolve().parents[3]/'gello_cali/src'))
 from episode_trimming import trim_collector_class
 from episode_flow import EpisodeFlow
 from verification import JointState

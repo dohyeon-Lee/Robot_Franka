@@ -6,7 +6,7 @@ import subprocess
 import time
 
 
-LABELS={'wrist_left':'손목 카메라','side_view_1_left':'외부 카메라'}
+LABELS={'wrist_left':'Wrist camera','side_view_1_left':'External camera'}
 
 
 def read_wrist_camera_outcome(folder,default='failure'):
@@ -29,8 +29,8 @@ def usb_camera_ports():
         try:
             if (path/'idVendor').read_text().strip()!='2b03':continue
             product=(path/'product').read_text().strip().lower()
-            if 'zed-m' in product:ports[path.name]='손목 카메라'
-            elif 'zed 2i' in product or 'zed-2i' in product:ports[path.name]='외부 카메라'
+            if 'zed-m' in product:ports[path.name]=LABELS['wrist_left']
+            elif 'zed 2i' in product or 'zed-2i' in product:ports[path.name]=LABELS['side_view_1_left']
         except OSError:pass
     return ports
 
@@ -53,18 +53,18 @@ def timeout_message(ages, limit, camera_ages=None, usb_disconnected=()):
     detail=', '.join('%s=%.2fs'%(name,age) for name,age in stale.items())
     cameras={LABELS.get(name,name):age for name,age in (camera_ages or {}).items() if age>1.}
     if usb_disconnected:
-        reason=' · '.join(usb_disconnected)+' USB 연결 해제 확인. 카메라 케이블·포트를 확인하세요.'
-        if 'GELLO' in stale:reason+=' GELLO 관절값 수신도 중단됐습니다.'
+        reason=' - '.join(usb_disconnected)+' USB disconnected. Check the cable and port.'
+        if 'GELLO' in stale:reason+=' GELLO joint updates also stopped.'
     elif set(stale)=={'GELLO'}:
-        reason='GELLO 관절값 수신 중단. GELLO 장치·Wi-Fi/ROS2 경로를 확인하세요(원인 미확정).'
+        reason='GELLO joint updates stopped. Check the device and ROS 2 network.'
     elif cameras and 'GELLO' not in stale:
-        reason=' · '.join(cameras)+' 영상과 로봇 상태 수신 지연. 카메라/USB 읽기 경로가 의심됩니다(USB 연결 해제는 미확인).'
+        reason=' - '.join(cameras)+' video and robot state delayed. Check camera input. USB disconnect unconfirmed.'
     elif 'GELLO' in stale and len(stale)>1:
-        reason='GELLO와 로봇 상태 수신이 함께 중단됐습니다. 네트워크·작업 PC 처리 지연 등 원인 확인이 필요합니다.'
+        reason='GELLO and robot updates stopped together. Check network and workstation load.'
     else:
-        reason='로봇 상태/추종 상태 수신 중단. 로봇 노드·NUC 통신/처리 상태를 확인하세요(원인 미확정).'
-    if cameras:detail+='; 영상 '+', '.join('%s=%.2fs'%(name,age) for name,age in cameras.items())
-    return reason+(' ('+detail+')' if detail else '')+' HOME을 시작하지 않습니다.'
+        reason='Robot state or following updates stopped. Check the robot node and NUC connection.'
+    if cameras:detail+=', video '+', '.join('%s=%.2fs'%(name,age) for name,age in cameras.items())
+    return reason+(' ('+detail+')' if detail else '')+' HOME will not start.'
 
 
 def session_failure(folder):
@@ -76,4 +76,4 @@ def session_failure(folder):
     except (OSError,ValueError):pass
     disconnected=recent_usb_disconnects(usb_camera_ports(),time.time()-8)
     if disconnected:return timeout_message({},2.,usb_disconnected=disconnected)
-    return '수집 연결 감시가 종료됐습니다. teleop.log 및 카메라·로봇·GELLO 로그를 확인하세요.'
+    return 'Connection monitor stopped. Check teleop.log and camera, robot and GELLO logs.'

@@ -6,7 +6,7 @@ from unittest.mock import Mock,patch
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0,'/home/rllab2/dohyeon/Robot_Franka/gello_cali/src')
+sys.path.insert(0,str(Path(__file__).resolve().parents[3]/'gello_cali/src'))
 from episode_flow import EpisodeFlow
 from verification import JointState
 from connection_status import write_wrist_camera_outcome
@@ -104,28 +104,28 @@ class FlowTests(unittest.TestCase):
         self.state.receive('GELLO',[0]*7)
         def evidence(*args):
             self.assertEqual(self.owner.events[-1],'toggle')
-            return ['손목 카메라']
+            return ['Wrist camera']
         with patch('episode_flow.recent_usb_disconnects',side_effect=evidence):self.flow.tick()
         self.assertIn(('record-end',True),self.owner.events)
         self.assertNotIn('home-start',self.owner.events)
-        self.assertIn('녹화 결과: 성공',self.flow.error)
+        self.assertIn('Recording outcome is success',self.flow.error)
 
     def test_wrist_usb_error_respects_live_ui_failure_selection(self):
         self.flow.wrist_camera_error_outcome='success';self.start()
         write_wrist_camera_outcome(self.directory.name,'failure')
         self.clock[0]+=3;self.state.receive('GELLO',[0]*7)
-        with patch('episode_flow.recent_usb_disconnects',return_value=['손목 카메라']):self.flow.tick()
+        with patch('episode_flow.recent_usb_disconnects',return_value=['Wrist camera']):self.flow.tick()
         self.assertIn(('record-end',False),self.owner.events)
 
     def test_external_camera_error_is_still_failure(self):
         self.flow.wrist_camera_error_outcome='success';self.start();self.clock[0]+=3
-        with patch('episode_flow.recent_usb_disconnects',return_value=['외부 카메라']):self.flow.tick()
+        with patch('episode_flow.recent_usb_disconnects',return_value=['External camera']):self.flow.tick()
         self.assertIn(('record-end',False),self.owner.events)
 
     def test_camera_error_does_not_relabel_an_explicit_failure_already_ended(self):
         self.flow.wrist_camera_error_outcome='success';self.start();self.end('failed',False)
         self.clock[0]+=3
-        with patch('episode_flow.recent_usb_disconnects',return_value=['손목 카메라']):self.flow.tick()
+        with patch('episode_flow.recent_usb_disconnects',return_value=['Wrist camera']):self.flow.tick()
         self.assertEqual([e for e in self.owner.events if isinstance(e,tuple)],[('record-end',False)])
 
 

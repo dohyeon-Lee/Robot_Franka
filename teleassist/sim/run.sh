@@ -2,11 +2,8 @@
 # Runs inside the user's Slurm CPU allocation (job name cpu_refactor) when there is one.
 set -e
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
-python=/data1/dohyeon/Skill_Boundary_Detector/.venv/bin/python
-if [ ! -x "$python" ]; then
-    source ../../activate.sh
-    python="$CONDA_PREFIX/bin/python"
-fi
+source ../../activate.sh
+python="$CONDA_PREFIX/bin/python"
 export CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=2
 job=
 if [ -z "$SLURM_JOB_ID" ] && command -v squeue > /dev/null; then

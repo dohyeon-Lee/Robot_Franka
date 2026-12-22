@@ -1,3 +1,4 @@
+from urllib.parse import urlparse
 import ast
 from contextlib import contextmanager
 from pathlib import Path
@@ -72,11 +73,11 @@ class VerificationTests(unittest.TestCase):
         self.state.receive('GELLO', [.3]*7)
         self.now[0] += .4
         self.assertFalse(self.state.accept_button(True))
-        self.assertIn('재시작 대기: J1', self.state.display())
+        self.assertIn('Restart pending: J1', self.state.display())
         self.state.receive_enabled(False)  # A heartbeat must not erase the reason.
-        self.assertIn('재시작 대기: J1', self.state.display())
+        self.assertIn('Restart pending: J1', self.state.display())
         self.state.receive('GELLO', [.1]*7)
-        self.assertIn('재시작 준비 완료', self.state.display())
+        self.assertIn('Ready to restart', self.state.display())
         self.assertFalse(self.state.enabled)  # Alignment alone never enables following.
         self.now[0] += .4
         self.assertTrue(self.state.accept_button(True))
@@ -134,7 +135,8 @@ class VerificationTests(unittest.TestCase):
     def test_remote_bootstrap_is_valid_and_no_hardware_is_executed(self):
         args = verification.driver_arguments(self.settings, self.result)
         outer = shlex.split(args[-1])
-        self.assertEqual(outer[:5], ['gello', '-tt', '-o', 'ConnectTimeout=8', '--'])
+        self.assertEqual(Path(outer[0]).name, 'gello')
+        self.assertEqual(outer[1:5], [ '-tt', '-o', 'ConnectTimeout=8', '--'])
         remote = shlex.split(outer[5])
         self.assertEqual(remote[:3], ['/bin/bash', '+m', '-ic'])
         inner = shlex.split(remote[-1].splitlines()[-1])
@@ -293,7 +295,7 @@ class VerificationTests(unittest.TestCase):
             result = dict(self.result, _session_directory=str(session))
             with patch.dict(sys.modules, {'rclpy': Ros(), 'std_msgs.msg': SimpleNamespace(Bool=Bool, Float64MultiArray=object),
                     'cam_cali.src.runtime': SimpleNamespace(RobotConnection=lambda *a, **k: robot),
-                    'droid.misc.parameters': SimpleNamespace(nuc_ip='192.168.0.127')}), \
+                    'droid.misc.parameters': SimpleNamespace(nuc_ip=urlparse(self.settings['robot_home']['nuc_endpoint']).hostname)}), \
                  patch.dict('os.environ', {'ROS_DOMAIN_ID': '1'}), \
                  patch.object(verification, 'PRIVATE_ROOT', private), \
                  patch.object(verification, 'Child', Child), \
@@ -323,14 +325,14 @@ class BackendReuseTests(unittest.TestCase):
             def reset(inner):
                 raise AssertionError('must not HOME or open gripper')
         server = Mock()
-        scope = {'Base': Base, 'np': np, 'nuc_ip': '192.168.0.127', 'ServerInterface': server,
+        scope = {'Base': Base, 'np': np, 'nuc_ip': '192.168.50.127', 'ServerInterface': server,
                  'MultiCameraWrapper': Mock(), 'load_calibration_info': lambda: {}, 'camera_type_dict': {}}
         exec(compile(module, str(path), 'exec'), scope)
         scope['RobotEnv'](do_reset=False, launch_robot_controller=False)
-        server.assert_called_once_with(ip_address='192.168.0.127', launch=False)
+        server.assert_called_once_with(ip_address='192.168.50.127', launch=False)
         server.reset_mock()
         scope['RobotEnv'](do_reset=False)  # Existing commands retain their default behavior.
-        server.assert_called_once_with(ip_address='192.168.0.127', launch=True)
+        server.assert_called_once_with(ip_address='192.168.50.127', launch=True)
 
 
 if __name__ == '__main__':

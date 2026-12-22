@@ -157,7 +157,7 @@ class DiagnosticsTests(unittest.TestCase):
     def test_ssh_bootstrap_compiles_and_only_launches_readonly_sampler(self):
         args = diagnostics.nuc_arguments(self.settings['diagnostics'])
         outer = shlex.split(args[-1])
-        self.assertEqual(outer[0], 'nuc')
+        self.assertEqual(Path(outer[0]), diagnostics.PRIVATE_ROOT / '_support/bin/nuc')
         inner = shlex.split(outer[-1])
         self.assertEqual(inner[:3], [self.settings['diagnostics']['nuc_python'], '-B', '-u'])
         compile(inner[-1], '<nuc diagnostics>', 'exec')

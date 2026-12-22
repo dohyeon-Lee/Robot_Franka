@@ -1,5 +1,5 @@
 """Read-only ROS viewer: saved reference on the left, current view on the right."""
-import argparse,io,time,json,subprocess,os
+import argparse,io,time,json,subprocess,os,sys
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
@@ -24,7 +24,7 @@ def main():
   (folder/'live_external.jpg').unlink(missing_ok=True)
   (folder/'live_status.json').unlink(missing_ok=True)
   camera_log=(folder/'camera_preview.log').open('w')
-  camera_worker=subprocess.Popen(['/home/rllab2/dohyeon/Robot_Franka/envs/dohyeon_droid/bin/python','-B','-u',str(Path(__file__).with_name('external_camera_preview.py')),'--folder',str(folder),'--parent',str(os.getpid())],stdin=subprocess.DEVNULL,stdout=camera_log,stderr=subprocess.STDOUT)
+  camera_worker=subprocess.Popen([sys.executable,'-B','-u',str(Path(__file__).with_name('external_camera_preview.py')),'--folder',str(folder),'--parent',str(os.getpid())],stdin=subprocess.DEVNULL,stdout=camera_log,stderr=subprocess.STDOUT)
  else:
   import rclpy
   from rclpy.qos import QoSProfile,ReliabilityPolicy

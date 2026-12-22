@@ -5,11 +5,11 @@
 처음 실행하거나 보드 검출에 실패하면 아래 **카메라 전용 진단**부터 사용한다.
 
 ```bash
-cd /home/rllab2/dohyeon/Robot_Franka/cam_cali
+cd ~/dohyeon/Robot_Franka/cam_cali
 ./run.sh detect
 ```
 
-`detect`는 NUC 연결, 컨트롤러 초기화, HOME, 로봇 이동을 전혀 수행하지 않는다. 두 카메라 원본 영상에서 마커를 검출하고, 화면에는 카메라별 마커 수·ChArUco 코너 수와 READY 여부를 표시한다. **두 화면 모두 READY**가 되도록 조정한 뒤 Q로 종료하고 전체 실행한다. `./run.sh detect --once`는 GUI 없이 한 쌍을 저장하고 결과를 출력한다. 결과는 `calibration/camera_diagnostics/시각/`에 저장한다.
+`detect`는 NUC 연결, 컨트롤러 초기화, HOME, 로봇 이동을 전혀 수행하지 않는다. 두 카메라 원본 영상에서 마커를 검출하고, 화면에는 카메라별 마커 수·ChArUco 코너 수와 READY 여부를 표시한다. **두 화면 모두 READY**가 되도록 조정한 뒤 Q로 종료하고 전체 실행한다. `./run.sh detect --once`는 GUI 없이 한 쌍을 저장하고 결과를 출력한다. 결과는 `datasets/calibration/camera_diagnostics/시각/`에 저장한다.
 
 보드가 외부 영상에서 너무 작거나 비스듬하면 화면에 보여도 마커를 읽지 못할 수 있다. 외부 카메라의 거리·각도 또는 고정 보드 배치를 조정한다. 보정 중·보정 후에는 외부 카메라와 보드를 움직이지 않는다. 카메라를 옮기면 새 위치에서 다시 보정해야 한다.
 
@@ -18,7 +18,7 @@ NUC에서 기존 `./start_server.sh`를 실행하고 로봇의 기존 FCI 실행
 GELLO와 GELLO 드라이버는 필요 없다.
 
 ```bash
-cd /home/rllab2/dohyeon/Robot_Franka/cam_cali
+cd ~/dohyeon/Robot_Franka/cam_cali
 ./run.sh
 ```
 
@@ -39,7 +39,7 @@ cd /home/rllab2/dohyeon/Robot_Franka/cam_cali
 이전 촬영이 끝났고 유효한 계산용 샘플만 부족하다면, **보드와 두 카메라를 그대로 유지한 상태**에서 아래 명령으로 이어간다.
 
 ```bash
-./run.sh resume --session /home/rllab2/dohyeon/Robot_Franka/datasets/calibration/camera_sessions/세션폴더
+./run.sh resume --session ~/dohyeon/Robot_Franka/datasets/calibration/camera_sessions/세션폴더
 ```
 
 `resume`은 HOME으로 돌아가지 않고 현재 자세에서 카운트다운 후 미사용 자세로 실제 이동한다. 추가 이동 전 카메라 serial/해상도, 외부 카메라에서 본 보드 자세, 손목 관측으로 계산한 보드의 base 자세가 기존 세션과 맞는지 검사한다. 보드나 카메라를 옮겼거나 보드 크기 설정을 바꾸었다면 새로운 전체 촬영이 필요하다. 최대 후보 35개와 소프트웨어/하드웨어 중단 제약은 그대로 적용된다.
@@ -88,7 +88,7 @@ NUC의 `prev_command_successful`은 C++ 클라이언트가 이전 토크값 변�
 전체 실행 직후 평가 화면이 자동으로 열린다. 따로 결과를 열려면:
 
 ```bash
-./run.sh eval --session /home/rllab2/dohyeon/Robot_Franka/datasets/calibration/camera_sessions/세션폴더
+./run.sh eval --session ~/dohyeon/Robot_Franka/datasets/calibration/camera_sessions/세션폴더
 ```
 
 별도 `eval`은 카메라/상태만 읽으며 HOME 이동이나 컨트롤러 시작을 하지 않는다. 초기화된 NUC 서버가 필요하다.
@@ -113,9 +113,9 @@ NUC의 `prev_command_successful`은 C++ 클라이언트가 이전 토크값 변�
 
 ROS 토픽은 `/dohyeon/cam_cali/` 아래에만 발행한다. GELLO 명령 구독이나 데모 데이터 녹화는 하지 않는다.
 
-출력은 `/home/rllab2/dohyeon/Robot_Franka/datasets/calibration/camera_sessions/세션/` 아래에 저장한다. `session.json`, `motion_plan.json`, `motion_log.json`, `samples/`의 원본 PNG/관측 JSON, `result.json`, `applied.json`, `verify_*.png`가 생성된다. `calibration/`에 있던 GELLO 보정 기록은 그대로 유지한다.
+출력은 `~/dohyeon/Robot_Franka/datasets/calibration/camera_sessions/세션/` 아래에 저장한다. `session.json`, `motion_plan.json`, `motion_log.json`, `samples/`의 원본 PNG/관측 JSON, `result.json`, `applied.json`, `verify_*.png`가 생성된다. `calibration/`에 있던 GELLO 보정 기록은 그대로 유지한다.
 
-`apply_results: true`일 때 품질을 통과한 결과만 `/home/rllab2/dohyeon/Robot_Franka/droid/droid/calibration/calibration_info.json`에 저장한다. 파일 전체를 먼저 백업하고, 현재 손목/외부 serial+side 두 항목만 갱신한다. 다음 데모 수집 노드 실행 시 새 결과를 읽는다.
+`apply_results: true`일 때 품질을 통과한 결과만 `~/dohyeon/Robot_Franka/droid/droid/calibration/calibration_info.json`에 저장한다. 파일 전체를 먼저 백업하고, 현재 손목/외부 serial+side 두 항목만 갱신한다. 다음 데모 수집 노드 실행 시 새 결과를 읽는다.
 
 ```bash
 ./run.sh check                         # 설정 확인: 장비 접근 없음

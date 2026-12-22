@@ -1,0 +1,352 @@
+diff --git a/polymetis/polymetis/conf/robot_client/franka_hardware.yaml b/polymetis/polymetis/conf/robot_client/franka_hardware.yaml
+index 2d13c1e90..2bff1ba2b 100644
+--- a/polymetis/polymetis/conf/robot_client/franka_hardware.yaml
++++ b/polymetis/polymetis/conf/robot_client/franka_hardware.yaml
+@@ -9,12 +9,12 @@ robot_client:
+     _target_: polymetis.robot_client.metadata.RobotClientMetadata
+     default_Kq: [40, 30, 50, 25, 35, 25, 10]
+     default_Kqd: [4, 6, 5, 5, 3, 2, 1]
+-    default_Kx: [750, 750, 750, 15, 15, 15]
++    default_Kx: [400, 400, 400, 15, 15, 15]
+     default_Kxd: [37, 37, 37, 2, 2, 2]
+     hz: ${hz}
+     robot_model_cfg: ${robot_model}
+   executable_cfg:
+-    robot_ip: "172.16.0.2"
++    robot_ip: "192.168.0.102"
+     control_ip: ${ip}
+     control_port: ${port}
+     readonly: false
+@@ -32,30 +32,30 @@ robot_client:
+       # bounding box of the workspace
+       cartesian_pos_upper:
+         - 1.0
+-        - 0.4
++        - 1.0
+         - 1.0
+       cartesian_pos_lower:
+-        - 0.1
+-        - -0.4
+-        - -0.05
++        - -1.0
++        - -1.0
++        - -1.0
+ 
+       # the remaining limits are set to the original franka limits minus a margin
+       joint_pos_upper: #margin: 0.1 rad
++        - 2.65
++        - 1.68
+         - 2.80
+-        - 1.66
+-        - 2.80
+-        - -0.17
+-        - 2.80
+-        - 3.65
+-        - 2.80
++        - -0.16
++        - 2.70
++        - 4.40
++        - 2.90
+       joint_pos_lower: #margin: 0.1 rad
++        - -2.65
++        - -1.68
+         - -2.80
+-        - -1.66
+-        - -2.80
+-        - -2.97
+-        - -2.80
+-        - 0.08
+-        - -2.80
++        - -2.95
++        - -2.70
++        - 0.45
++        - -2.90
+       joint_vel: #margin: 0.1 rad/s
+         - 2.075
+         - 2.075
+diff --git a/polymetis/polymetis/conf/robot_model/franka_panda.yaml b/polymetis/polymetis/conf/robot_model/franka_panda.yaml
+index 0c7d971a2..5a1520eb8 100644
+--- a/polymetis/polymetis/conf/robot_model/franka_panda.yaml
++++ b/polymetis/polymetis/conf/robot_model/franka_panda.yaml
+@@ -5,7 +5,7 @@ num_dofs: 7
+ ee_link_idx: 7
+ ee_link_name: panda_link8
+ rest_pose: [-0.13935425877571106, -0.020481698215007782, -0.05201413854956627, -2.0691256523132324, 0.05058913677930832, 2.0028650760650635, -0.9167874455451965]
+-joint_limits_low: [-2.8973, -1.7628, -2.8973, -3.0718, -2.8973, -0.0175, -2.8973]
+-joint_limits_high: [2.8973, 1.7628, 2.8973, -0.0698, 2.8973, 3.7525, 2.8973]
++joint_limits_low: [-2.7437, -1.7837, -2.9007, -3.0421, -2.8065, 0.5445, -3.0159]
++joint_limits_high: [2.7437, 1.7837, 2.9007, -0.1518, 2.8065, 4.5169, 3.0159]
+ joint_damping: [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]
+ torque_limits: [87., 87., 87., 87., 12., 12., 12.]
+diff --git a/polymetis/polymetis/python/polymetis/robot_client/robotiq_gripper/robotiq_gripper_client.py b/polymetis/polymetis/python/polymetis/robot_client/robotiq_gripper/robotiq_gripper_client.py
+index ec9dcac9a..1da83c16b 100644
+--- a/polymetis/polymetis/python/polymetis/robot_client/robotiq_gripper/robotiq_gripper_client.py
++++ b/polymetis/polymetis/python/polymetis/robot_client/robotiq_gripper/robotiq_gripper_client.py
+@@ -38,23 +38,30 @@ class RobotiqGripperClient:
+         if not self.gripper.getStatus():
+             raise Exception(f"Failed to contact gripper on port {comport}... ABORTING")
+ 
+-        print("Activating gripper...")
+-        self.gripper.activate_emergency_release()
+-        self.gripper.sendCommand()
+-        time.sleep(1)
+-        self.gripper.deactivate_emergency_release()
+-        self.gripper.sendCommand()
+-        time.sleep(1)
+-        self.gripper.activate_gripper()
+-        self.gripper.sendCommand()
+-        if (
+-            self.gripper.is_ready()
+-            and self.gripper.sendCommand()
+-            and self.gripper.getStatus()
+-        ):
+-            print("Activated.")
++        print("Checking gripper status...")
++
++        deadline = time.monotonic() + 5.0
++
++        while time.monotonic() < deadline:
++            if self.gripper.getStatus():
++                fault = self.gripper.get_fault_status()
++
++                print(
++                    f"gACT={self.gripper.gACT}, "
++                    f"gSTA={self.gripper.gSTA}, "
++                    f"gFLT={fault}"
++                )
++
++                if self.gripper.is_ready() and fault == 0:
++                    print("Gripper ready.")
++                    break
++
++                if fault not in (0, 9):
++                    raise RuntimeError(f"Gripper fault: {fault}")
++
++            time.sleep(0.1)
+         else:
+-            raise Exception(f"Unable to activate!")
++            raise RuntimeError("Gripper not ready after 5 seconds")
+ 
+         # Connect to server
+         self.channel = grpc.insecure_channel(f"{server_ip}:{server_port}")
+diff --git a/polymetis/polymetis/python/polymetis/robot_client/robotiq_gripper/third_party/robotiq_2finger_grippers/robotiq_2f_gripper.py b/polymetis/polymetis/python/polymetis/robot_client/robotiq_gripper/third_party/robotiq_2finger_grippers/robotiq_2f_gripper.py
+index 80962cb5a..8854118f2 100644
+--- a/polymetis/polymetis/python/polymetis/robot_client/robotiq_gripper/third_party/robotiq_2finger_grippers/robotiq_2f_gripper.py
++++ b/polymetis/polymetis/python/polymetis/robot_client/robotiq_gripper/third_party/robotiq_2finger_grippers/robotiq_2f_gripper.py
+@@ -102,7 +102,7 @@ class Robotiq2FingerGripper:
+         self._max_force = 100.0  # [%]
+ 
+     def shutdown(self):
+-        self.client.close()
++        self.client.disconnectFromDevice()
+ 
+     def activate_gripper(self):
+         self.rACT = 1
+diff --git a/polymetis/polymetis/python/scripts/launch_robot.py b/polymetis/polymetis/python/scripts/launch_robot.py
+index 20a3674c1..bd6ff9ed2 100755
+--- a/polymetis/polymetis/python/scripts/launch_robot.py
++++ b/polymetis/polymetis/python/scripts/launch_robot.py
+@@ -8,8 +8,8 @@
+ import os
+ import logging
+ import subprocess
+-import atexit
+ import sys
++from contextlib import contextmanager
+ import time
+ import signal
+ 
+@@ -22,15 +22,37 @@ from polymetis.utils.data_dir import BUILD_DIR, which
+ log = logging.getLogger(__name__)
+ 
+ 
++@contextmanager
++def owned_server(command):
++    """Reap only the server started here. Never call kill with a negative argument."""
++    child = subprocess.Popen(command, start_new_session=True)
++    previous = signal.getsignal(signal.SIGTERM)
++
++    def terminate(signum, frame):
++        raise SystemExit(128 + signum)
++
++    signal.signal(signal.SIGTERM, terminate)
++    try:
++        yield child
++    finally:
++        signal.signal(signal.SIGTERM, previous)
++        if child.poll() is None:
++            child.terminate()
++            try:
++                child.wait(timeout=3)
++            except subprocess.TimeoutExpired:
++                child.kill()
++                child.wait()
++
++
+ @hydra.main(config_name="launch_robot")
+ def main(cfg):
+     log.info(f"Adding {BUILD_DIR} to $PATH")
+     os.environ["PATH"] = BUILD_DIR + os.pathsep + os.environ["PATH"]
+ 
+     # Check if another server is alive on address
+-    assert not check_server_exists(
+-        cfg.ip, cfg.port
+-    ), "Port unavailable; possibly another server found on designated address. To prevent undefined behavior, start the service on a different port or kill stale servers with 'pkill -9 run_server'"
++    if check_server_exists(cfg.ip, cfg.port):
++        raise RuntimeError("Port already in use; leaving existing server alone.")
+ 
+     # Parse server address
+     ip = str(cfg.ip)
+@@ -43,48 +65,32 @@ def main(cfg):
+     server_cmd = server_cmd + ["-s", ip, "-p", port]
+ 
+     if cfg.use_real_time:
+-        log.info(f"Acquiring sudo...")
+-        subprocess.run(["sudo", "echo", '"Acquired sudo."'], check=True)
+-
+-        server_cmd = ["sudo", "-s", "env", '"PATH=$PATH"'] + server_cmd + ["-r"]
+-    server_output = subprocess.Popen(
+-        server_cmd, stdout=sys.stdout, stderr=sys.stderr, preexec_fn=os.setpgrp
+-    )
+-    pgid = os.getpgid(server_output.pid)
+-
+-    # Kill process at the end
+-    if cfg.use_real_time:
+-
+-        def cleanup():
+-            log.info(
+-                f"Using sudo to kill subprocess with pid {server_output.pid}, pgid {pgid}..."
+-            )
+-            # send NEGATIVE of process group ID to kill process tree
+-            subprocess.check_call(["sudo", "kill", "-9", f"-{pgid}"])
+-
+-    else:
+-
+-        def cleanup():
+-            log.info(f"Killing subprocess with pid {server_output.pid}, pgid {pgid}...")
+-            subprocess.check_call(["kill", "-9", f"-{pgid}"])
++        if os.geteuid() != 0:
++            server_cmd = ["sudo", "env", "PATH=" + os.environ["PATH"]] + server_cmd
++        server_cmd.append("-r")
++    with owned_server(server_cmd) as server:
++        start_client(cfg, server)
+ 
+-    atexit.register(cleanup)
+-    signal.signal(signal.SIGTERM, lambda signal_number, stack_frame: cleanup())
+ 
++def start_client(cfg, server):
+     # Start client
+     if cfg.robot_client:
+         t0 = time.time()
+         while not check_server_exists(cfg.ip, cfg.port):
++            if server.poll() is not None:
++                raise RuntimeError("Polymetis server exited before connecting")
+             time.sleep(0.1)
+             if time.time() - t0 > cfg.timeout:
+                 raise ConnectionError("Robot client: Unable to locate server.")
+ 
+-        log.info(f"Starting robot client...")
++        if server.poll() is not None:
++            raise RuntimeError("Polymetis server unavailable")
++        log.info("Starting robot client...")
+         client = hydra.utils.instantiate(cfg.robot_client)
+         client.run()
+ 
+     else:
+-        signal.pause()
++        server.wait()
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/polymetis/polymetis/src/clients/franka_panda_client/franka_panda_client.cpp b/polymetis/polymetis/src/clients/franka_panda_client/franka_panda_client.cpp
+index 60bd31940..b91f603f6 100644
+--- a/polymetis/polymetis/src/clients/franka_panda_client/franka_panda_client.cpp
++++ b/polymetis/polymetis/src/clients/franka_panda_client/franka_panda_client.cpp
+@@ -14,6 +14,7 @@
+ #include <time.h>
+ #include <unistd.h>
+ 
++#include <atomic>
+ #include <fstream>
+ #include <sstream>
+ 
+@@ -22,6 +23,8 @@
+ using grpc::ClientContext;
+ using grpc::Status;
+ 
++static std::atomic<bool> control_failed{false};
++
+ FrankaTorqueControlClient::FrankaTorqueControlClient(
+     std::shared_ptr<grpc::Channel> channel, YAML::Node config)
+     : stub_(PolymetisControllerServer::NewStub(channel)) {
+@@ -152,40 +155,18 @@ void FrankaTorqueControlClient::run() {
+ 
+   // Run robot
+   if (!mock_franka_ && !readonly_mode_) {
+-    bool is_robot_operational = true;
+-    while (is_robot_operational) {
+-      // Send lambda function
+-      try {
+-        robot_ptr_->control(control_callback, limit_rate_, lpf_cutoff_freq_);
+-      } catch (const std::exception &ex) {
+-        spdlog::error("Robot is unable to be controlled: {}", ex.what());
+-        is_robot_operational = false;
+-      }
+-
+-      // Automatic recovery
+-      spdlog::warn("Performing automatic error recovery. This calls "
+-                   "franka::Robot::automaticErrorRecovery, which is equivalent "
+-                   "to pressing and releasing the external activation device.");
+-      for (int i = 0; i < RECOVERY_MAX_TRIES; i++) {
+-        spdlog::warn("Automatic error recovery attempt {}/{}...", i + 1,
+-                     RECOVERY_MAX_TRIES);
+-
+-        // Wait
+-        usleep(1000000 * RECOVERY_WAIT_SECS);
+-
+-        // Attempt recovery
+-        try {
+-          robot_ptr_->automaticErrorRecovery();
+-          spdlog::warn("Robot operation recovered.");
+-          is_robot_operational = true;
+-          break;
+-
+-        } catch (const std::exception &ex) {
+-          spdlog::error("Recovery failed: {}", ex.what());
+-        }
+-      }
++    // One attempt per operator-started session. Never clear robot faults.
++    try {
++      robot_ptr_->control(control_callback, limit_rate_, lpf_cutoff_freq_);
++    } catch (const std::exception &ex) {
++      spdlog::error("Franka control stopped. No automatic recovery: {}", ex.what());
++      spdlog::default_logger()->flush();
++      control_failed = true;
++    } catch (...) {
++      spdlog::error("Franka control stopped with unknown error. No automatic recovery.");
++      spdlog::default_logger()->flush();
++      control_failed = true;
+     }
+-
+   } else {
+     // Run mocked robot control loops
+     franka::RobotState robot_state;
+@@ -451,8 +432,5 @@ int main(int argc, char *argv[]) {
+   // Launch thread
+   create_real_time_thread(rt_main, config_void_ptr);
+ 
+-  // Termination
+-  spdlog::info("Wait for shutdown; press CTRL+C to close.");
+-
+-  return 0;
++  return control_failed.load() ? 1 : 0;
+ }
+diff --git a/polymetis/polymetis/torch_isolation/include/torch_server_ops.hpp b/polymetis/polymetis/torch_isolation/include/torch_server_ops.hpp
+index 46ef29717..6a8f4641e 100644
+--- a/polymetis/polymetis/torch_isolation/include/torch_server_ops.hpp
++++ b/polymetis/polymetis/torch_isolation/include/torch_server_ops.hpp
+@@ -1,3 +1,4 @@
++#include <stddef.h>
+ // Copyright (c) Facebook, Inc. and its affiliates.
+ 
+ // This source code is licensed under the MIT license found in the

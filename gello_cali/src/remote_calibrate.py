@@ -39,7 +39,7 @@ def reject_running_driver(port):
 
 def load_legacy(settings):
     path=Path(settings['connection']['calibration_script']).resolve(strict=True)
-    spec=importlib.util.spec_from_file_location('dohyeon_existing_calibrate_offsets',path)
+    spec=importlib.util.spec_from_file_location('franka_lab_existing_calibrate_offsets',path)
     module=importlib.util.module_from_spec(spec)
     sys.modules[spec.name]=module
     spec.loader.exec_module(module)
@@ -118,14 +118,14 @@ def run(settings,mode):
     ids=list(params['joint_ids'])
     if params.get('gripper_id',-1)>=0:
         ids.append(params['gripper_id'])
-    print('GELLO를 받치세요. Enter를 누르면 기존 드라이버로 토크를 해제합니다.',flush=True)
+    print('Support GELLO. Press Enter to release torque using the existing driver.',flush=True)
     print('GELLO_CALIBRATION_INPUT=release_torque',flush=True)
     input()
     driver=legacy.DynamixelDriver(ids=ids,port=str(port),baudrate=int(params['baudrate']),use_fake_fallback=False)
     try:
         if driver.is_fake:
             raise RuntimeError('Real GELLO hardware is required')
-        print('GELLO를 Franka HOME 자세와 맞춘 뒤 Enter를 누르세요.',flush=True)
+        print('Align GELLO with the Franka HOME pose, then press Enter.',flush=True)
         print('GELLO_CALIBRATION_INPUT=sample_pose',flush=True)
         input()
         time.sleep(cfg['settle_s'])
@@ -138,7 +138,7 @@ def run(settings,mode):
         print('Fixed joint offsets (deg):',result['joint_offsets_deg'],flush=True)
     finally:
         driver.close()
-    print('기존 보정 절차 완료. 공유 YAML은 그대로 두고 작업 PC에 개인 보정값을 저장합니다.',flush=True)
+    print('Calibration complete. Saving personal offsets on the workstation. The shared YAML is unchanged.',flush=True)
     return result
 
 

@@ -3,7 +3,7 @@
 기존 LeRobot policy와 DROID 실행 코드를 연결하는 실행기입니다. 기존 파일은 수정하지 않습니다.
 
 ```bash
-cd /home/rllab2/dohyeon/Robot_Franka/policy_inference
+cd ~/dohyeon/Robot_Franka/policy_inference
 ./run.sh setup   # 개인 Python 3.12 환경·체크포인트·로컬 tokenizer 준비
 ./download_checkpoint/run.sh  # 다운로드 YAML의 체크포인트만 받기
 ./run.sh check   # 장치 연결 없는 파일/설정 검사

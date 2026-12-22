@@ -25,8 +25,10 @@ def valid_transform(matrix):
 
 def load_settings(path):
     settings = yaml.safe_load(Path(path).read_text())
+    for key in ('calibration_config', 'output_root'):
+        value = Path(settings[key]).expanduser()
+        settings[key] = str(private_path(Path(path).resolve().parent / value))
     base = load_config(settings['calibration_config'])
-    private_path(settings['output_root'])
     motion = settings['motion']
     for key in ['enabled', 'home_on_start', 'auto_start', 'require_visible_waypoints']:
         if not isinstance(motion[key], bool):

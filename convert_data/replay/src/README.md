@@ -5,7 +5,7 @@ NUC에서 개인용 `~/dohyeon/start_server.sh`를 켜두고 작업 PC에서 실
 GELLO·카메라는 필요하지 않습니다. 이 replay는 데이터를 새로 수집하지 않습니다.
 
 ```bash
-cd /home/rllab2/dohyeon/Robot_Franka/convert_data/replay
+cd ~/dohyeon/Robot_Franka/convert_data/replay
 ./run.sh check
 ./run.sh --mode original --episode 0
 ./run.sh --mode droid_reconstruct --episode 0

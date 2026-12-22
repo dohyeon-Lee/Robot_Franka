@@ -1,16 +1,17 @@
 lerobot_dataset_collector:
   ros__parameters:
-    dataset_name: dohyeon_demo_001
-    dataset_root: /home/rllab2/dohyeon/Robot_Franka/datasets
-    lerobot_repo_id: "local/dohyeon_demo_001"
+    dataset_name: franka_lab_demo_001
+    dataset_root: ./datasets
+    lerobot_repo_id: "local/franka_lab_demo_001"
     language_instruction: "" # Set your task description before collecting.
-    operator: "dohyeon"
+    operator: "franka_lab"
     robot: franka
     fps: 15.0
     use_lerobot_native: true
     use_lerobot_videos: true
 
-    # Requires valid calibration for every saved camera. Matched by image stamp.
+    # Keep image timestamps and intrinsics even when extrinsics are disabled.
+    record_camera_extrinsics: true
     record_camera_metadata: true
     camera_metadata_topic: /droid_ros/camera_calibration
     max_camera_age_sec: 1.0

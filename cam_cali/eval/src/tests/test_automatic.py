@@ -64,7 +64,7 @@ class AutomaticTests(unittest.TestCase):
         self.origin[:3, 3] = [.45, 0, .5]
 
     def resume_fixture(self):
-        session = Path(tempfile.mkdtemp(dir='/home/rllab2/dohyeon/Robot_Franka/.cache/tmp'))
+        session = Path(tempfile.mkdtemp(dir=tempfile.gettempdir()))
         (session/'samples').mkdir()
         keys = [self.config['wrist_camera'], self.config['external_camera']]
         cameras = {key: {'serial': key, 'image_size': [64, 48], 'K': np.eye(3).tolist(),
@@ -293,7 +293,7 @@ class AutomaticTests(unittest.TestCase):
             robot = unittest.mock.Mock()
             moving = False
         runtime = Runtime()
-        session = Path(tempfile.mkdtemp(dir='/home/rllab2/dohyeon/Robot_Franka/.cache/tmp'))
+        session = Path(tempfile.mkdtemp(dir=tempfile.gettempdir()))
         with patch('src.automatic.wait_for_board', side_effect=ValueError('ZED grab failed')), patch('src.automatic.cv2.destroyAllWindows'):
             with self.assertRaisesRegex(ValueError, 'ZED grab'):
                 capture_automatically(runtime, session)
@@ -307,7 +307,7 @@ class AutomaticTests(unittest.TestCase):
             robot = unittest.mock.Mock()
             moving = False
         runtime = Runtime()
-        session = Path(tempfile.mkdtemp(dir='/home/rllab2/dohyeon/Robot_Franka/.cache/tmp'))
+        session = Path(tempfile.mkdtemp(dir=tempfile.gettempdir()))
         saved_roles = []
         capture_calls = 0
         def capture(_, role, path):
@@ -363,7 +363,7 @@ class AutomaticTests(unittest.TestCase):
         views.info = {key: {'serial': key, 'image_size': [1000, 1500],
                            'K': [[5000, 0, 500], [0, 5000, 750], [0, 0, 1]]} for key in keys}
         config = copy.deepcopy(self.config)
-        folder = Path(tempfile.mkdtemp(dir='/home/rllab2/dohyeon/Robot_Franka/.cache/tmp'))
+        folder = Path(tempfile.mkdtemp(dir=tempfile.gettempdir()))
         config['output_root'] = str(folder / 'sessions')
         with patch('src.diagnose.ZedViews', return_value=views), patch('src.runtime.RobotConnection') as robot, patch('src.diagnose.time.monotonic', side_effect=[0, 2, 2]):
             self.assertEqual(diagnose(config, once=True), 0)

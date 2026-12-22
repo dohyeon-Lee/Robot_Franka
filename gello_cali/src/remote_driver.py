@@ -62,7 +62,7 @@ def demo_launch_command(settings, params_path, transport_path=None):
         'set -e',
         'init',
         'export ROS_LOG_DIR='+shlex.quote(str(Path(params_path).parent/'ros_logs')),
-        'export DOHYEON_SOURCE_HEALTH='+('1' if settings.get('diagnostics',{}).get('enabled',False) else '0'),
+        'export FRANKA_LAB_SOURCE_HEALTH='+('1' if settings.get('diagnostics',{}).get('enabled',False) else '0'),
         *(['export PYTHONPATH='+shlex.quote(str(transport_path))+':"${PYTHONPATH:-}"']
           if transport_path is not None else []),
         'export ROS_DOMAIN_ID='+str(settings['verification']['ros_domain_id']),
@@ -92,7 +92,7 @@ def run(settings, result):
     if alignment.get('enabled', False):
         # A torque-off sample is needed only to recover passive encoder turn
         # counts after power cycles. No motor goals or 45-degree hold test.
-        print('GELLO 시작 회전 수 확인: 손으로 받쳐주세요. 기존 보정 드라이버로 토크를 해제하고 읽습니다.', flush=True)
+        print('Support GELLO during the startup turn check. The calibration driver will release torque and read the encoders.', flush=True)
         reader = legacy.DynamixelDriver(ids=ids, port=str(port), baudrate=int(params['baudrate']),
                                         use_fake_fallback=False)
         try:
@@ -102,8 +102,8 @@ def run(settings, result):
             raw = read_legacy_sample(reader, settings['calibration']['read_timeout_s'])
             runtime_result, report = align_startup_offsets(raw, result, alignment['max_reference_distance_deg'])
             print('GELLO_STARTUP_ALIGNMENT='+json.dumps(report), flush=True)
-            print('시작 회전 수 보정 J1..J7: '+str(report['encoder_turn_shifts'])+
-                  ' (저장 보정값 유지; J1/J2 기존 hold 유지)', flush=True)
+            print('Startup turn corrections J1..J7: '+str(report['encoder_turn_shifts'])+
+                  ' (saved calibration and J1/J2 hold unchanged)', flush=True)
         finally:
             reader.close()
 
@@ -114,7 +114,7 @@ def run(settings, result):
 
     for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, interrupted)
-    with tempfile.TemporaryDirectory(prefix='dohyeon_gello_') as temporary:
+    with tempfile.TemporaryDirectory(prefix='franka_lab_gello_') as temporary:
         config = Path(temporary)/'gello_params.yaml'
         private_params(base_path, config, runtime_result)
         profile=joint_profile(settings)

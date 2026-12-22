@@ -11,10 +11,10 @@ board:
   legacy_pattern: false
 wrist_camera: wrist_left
 external_camera: side_view_1_left
-metadata_topic: /dohyeon/cam_cali/camera_calibration
-image_topic_prefix: /dohyeon/cam_cali/camera
-output_root: /home/rllab2/dohyeon/Robot_Franka/datasets/calibration/camera_sessions
-calibration_file: /home/rllab2/dohyeon/Robot_Franka/droid/droid/calibration/calibration_info.json
+metadata_topic: /franka_lab/cam_cali/camera_calibration
+image_topic_prefix: /franka_lab/cam_cali/camera
+output_root: ../datasets/calibration/camera_sessions
+calibration_file: ../droid/droid/calibration/calibration_info.json
 min_charuco_corners: 20
 max_detection_rmse_px: 2.0
 min_fit_samples: 12
@@ -30,7 +30,7 @@ max_frame_age_s: 1.0
 apply_results: true
 evaluate_after_calibration: true
 runtime:
-  nuc_endpoint: tcp://192.168.0.127:4242
+  nuc_endpoint: tcp://192.168.0.103:4242
   # Detect the printed 14mm markers in full native images, not the resized GUI.
   camera_resolution: HD2K
   camera_fps: 15

@@ -63,10 +63,11 @@ finally:
 
 
 def main():
-    folder=Path('/home/rllab2/dohyeon/Robot_Franka/datasets/connection_checks')/datetime.now().strftime('%Y%m%d_%H%M%S')
+    folder=Path(__file__).resolve().parents[2]/'datasets/connection_checks'/datetime.now().strftime('%Y%m%d_%H%M%S')
     folder.mkdir(parents=True)
-    listener=socket.socket();listener.bind(('192.168.0.101',0));listener.listen(1);listener.settimeout(15)
-    config=dict(host='192.168.0.101',port=listener.getsockname()[1],seconds=60,
+    host = '172.16.0.1'
+    listener=socket.socket();listener.bind((host,0));listener.listen(1);listener.settimeout(15)
+    config=dict(host=host,port=listener.getsockname()[1],seconds=60,
                 topic='/dohyeon/transport_probe_'+str(os.getpid()))
     (folder/'config.json').write_text(json.dumps(config,indent=2))
     samples={'dds':[],'tcp':[]}; remote=[]; errors=[]; stopped=threading.Event()

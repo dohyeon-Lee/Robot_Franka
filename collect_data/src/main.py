@@ -34,7 +34,7 @@ PRIVATE_ROOT = ROOT.parent
 def gello_modules():
     sys.path.insert(0, str(PRIVATE_ROOT/'gello_cali/src'))
     # Use a distinct module name: this launcher's own file is also main.py.
-    name = 'dohyeon_gello_workflow'
+    name = 'franka_lab_gello_workflow'
     if name not in sys.modules:
         spec = importlib.util.spec_from_file_location(name, PRIVATE_ROOT/'gello_cali/src/main.py')
         module = importlib.util.module_from_spec(spec)
@@ -61,7 +61,7 @@ def load_config(path):
         value = Path(pipeline[key]).expanduser()
         pipeline[key] = str((path.parent/value).resolve())
         if not Path(pipeline[key]).is_relative_to(PRIVATE_ROOT.resolve()):
-            raise ValueError('pipeline.'+key+' must stay inside Dohyeon workspace')
+            raise ValueError('pipeline.'+key+' must stay inside the workstation repository')
     for key in ('gello_config', 'collector_source', 'collector_config'):
         if not Path(pipeline[key]).is_file():
             raise FileNotFoundError(pipeline[key])
@@ -88,6 +88,7 @@ def load_config(path):
     ui = cfg.get('ui', {'enabled':False})
     if type(ui['enabled']) is not bool:
         raise ValueError('ui.enabled must be a YAML boolean')
+    ui.setdefault('python', sys.executable)
     if ui['enabled'] and (not Path(ui['python']).is_absolute() or not Path(ui['python']).is_file()):
         raise ValueError('ui.python must point to an existing absolute Python path')
     if ui['enabled'] and (not math.isfinite(ui['refresh_hz']) or not 1 <= ui['refresh_hz'] <= 30):
@@ -95,10 +96,12 @@ def load_config(path):
     overlay=ui.get('eef_overlay',{'enabled':False})
     if type(overlay['enabled']) is not bool:
         raise ValueError('ui.eef_overlay.enabled must be a YAML boolean')
+    if cfg['collector'].get('record_camera_extrinsics', True) is False:
+        overlay['enabled'] = False
     if overlay['enabled']:
         value=(path.parent/Path(overlay['eval_config'])).resolve()
         if not value.is_relative_to(PRIVATE_ROOT.resolve()) or not value.is_file():
-            raise ValueError('ui.eef_overlay.eval_config must be an existing Dohyeon config')
+            raise ValueError('ui.eef_overlay.eval_config must be an existing workstation configuration')
         overlay['eval_config']=str(value)
     original = yaml.safe_load(Path(pipeline['collector_config']).read_text())
     params = original['lerobot_dataset_collector']['ros__parameters']
@@ -108,6 +111,9 @@ def load_config(path):
     for key, value in cfg['collector'].items():
         if type(value) is not type(params[key]):
             raise ValueError('collector.'+key+' must use the same type as the existing YAML')
+    if 'dataset_root' in cfg['collector']:
+        dataset = Path(cfg['collector']['dataset_root']).expanduser()
+        cfg['collector']['dataset_root'] = str((path.parent / dataset).resolve())
     return cfg
 
 
@@ -270,15 +276,29 @@ def wait_collection_stop(session,console,collector,local_only=False):
         time.sleep(0.05)
 
 
+def check_camera_mode(params):
+    """Reject incompatible outcome datasets before starting teleoperation."""
+    root = Path(params['dataset_root']) / params['dataset_name']
+    calibrated = params.get('record_camera_extrinsics', True)
+    for outcome in ('success', 'failure'):
+        info = root / outcome / 'lerobot/meta/info.json'
+        if info.is_file():
+            features = json.loads(info.read_text())['features']
+            has_extrinsics = any(k.startswith('observation.camera_extrinsics.') for k in features)
+            if has_extrinsics != calibrated or 'observation.recording_timestamp' not in features:
+                raise ValueError(f'Incompatible camera metadata in {info}. Choose a new dataset_name.')
+
+
 def run(config_path):
     cfg = load_config(config_path)
+    check_camera_mode(cfg['collector'])
     # Do not allow two copies of this launcher to write the same collector.
     lock = (PRIVATE_ROOT/'.cache/collect_data.lock').open('a')
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         lock.close()
-        raise RuntimeError('collect_data가 이미 실행 중입니다.')
+        raise RuntimeError('Collection already running.')
     session = Path(cfg['pipeline']['session_root'])/datetime.now().strftime('%Y%m%d_%H%M%S_%f')
     teleop = collector = ui = console = ui_log = None
     failure = None
@@ -296,16 +316,16 @@ def run(config_path):
         dataset_base=Path(cfg['collector']['dataset_root'])/cfg['collector']['dataset_name']
         dataset_root=dataset_base/'lerobot'
         if (dataset_root/'meta/info.json').exists():
-            raise RuntimeError('기존 혼합 데이터의 success/failure 분리를 완료한 뒤 실행하세요.')
+            raise RuntimeError('Split existing mixed data into success and failure datasets first.')
         for outcome in ('success','failure'):
             repaired=repair_if_needed(dataset_base/outcome/'lerobot',session/'recovery'/outcome,apply=True)
             if repaired.get('applied'):
-                print(outcome+' 기존 데이터 통계 복구: '+str(repaired),flush=True)
+                print(outcome+' recovered dataset statistics  '+str(repaired),flush=True)
         from collection_history import dataset_totals
         totals=dataset_totals(dataset_root)
         if totals['unknown']:
-            raise RuntimeError('저장 메타데이터가 미완성인 에피소드 %d개가 있습니다. '
-                               '기존 데이터를 확인·복구한 뒤 수집을 재개하세요.'%totals['unknown'])
+            raise RuntimeError('%d episodes have incomplete metadata. '
+                               'Repair existing data before resuming collection.'%totals['unknown'])
         write_json(session/'dataset_totals.json', totals)
         target = prepare_collector(cfg, session)
         from connection_status import write_wrist_camera_outcome
@@ -315,9 +335,9 @@ def run(config_path):
             ui_log = (session/'ui.log').open('w')
             ui = subprocess.Popen([cfg['ui']['python'], '-B', '-u', str(ROOT/'src/ui.py'), '--session', str(session)],
                 stdin=subprocess.DEVNULL, stdout=ui_log, stderr=subprocess.STDOUT, start_new_session=True)
-        print('수집 세션: '+str(session), flush=True)
-        print('NUC 서버를 켜 두세요. HOME 이동과 GELLO 연결을 준비합니다. GELLO를 HOME 근처에 두고 받쳐주세요.', flush=True)
-        print('진행 로그: '+str(session/'teleop.log'), flush=True)
+        print('Collection session  '+str(session), flush=True)
+        print('Keep the NUC server running. Preparing HOME and GELLO connection. Support GELLO near HOME.', flush=True)
+        print('Session log  '+str(session/'teleop.log'), flush=True)
         for sig in (signal.SIGINT, signal.SIGTERM):
             previous[sig] = signal.signal(sig, interrupt)
         with (session/'teleop.log').open('w') as log:
@@ -332,14 +352,14 @@ def run(config_path):
                     return 0
                 if teleop.poll() is not None:
                     show_failure(session/'teleop.log')
-                    raise RuntimeError('로봇/GELLO 준비 실패. '+str(session/'teleop.log'))
+                    raise RuntimeError('Robot/GELLO setup failed. See '+str(session/'teleop.log'))
                 if time.monotonic() >= deadline:
-                    raise TimeoutError('수집 준비 시간 초과. '+str(session/'teleop.log'))
+                    raise TimeoutError('Collection setup timed out. See '+str(session/'teleop.log'))
                 time.sleep(.1)
-            print('연결 완료. 추종은 OFF입니다.', flush=True)
+            print('Connected. Following is OFF.', flush=True)
             print(json.loads((session/'status.json').read_text())['display'], flush=True)
-            print('record: 추종·녹화 시작 / 실패 종료·HOME | success·failed: 결과 저장·추종 종료·HOME', flush=True)
-            print('UI 종료 버튼 또는 Enter로 종료하면 대기 중인 로컬 저장을 마무리합니다. HF 업로드 질문은 없습니다.', flush=True)
+            print('Record starts following and recording. Press again to finish as failure. Success and Fail save the result, stop following and return HOME.', flush=True)
+            print('Exit via the UI or Enter to finish pending local saves. No upload prompt.', flush=True)
             collector = subprocess.Popen([sys.executable, '-B', '-u', str(target)],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, bufsize=1, start_new_session=True)
@@ -367,7 +387,7 @@ def run(config_path):
                     raise RuntimeError(session_failure(session))
                 if ui is not None and ui.poll() is not None and not ui_warned:
                     ui_warned = True
-                    print('카메라 UI가 종료됐습니다. 터미널 Enter 종료는 계속 사용할 수 있습니다. '+str(session/'ui.log'),flush=True)
+                    print('Camera UI closed. Press Enter in the terminal to exit. See '+str(session/'ui.log'),flush=True)
                 status = json.loads((session/'status.json').read_text())
                 key = (status['following'], status['blocked'], status['aligned'] if status['blocked'] else None)
                 if key != last_status:
@@ -375,7 +395,7 @@ def run(config_path):
                     last_status = key
                 time.sleep(.1)
             if not interrupted[0] and collector.returncode:
-                failure = '수집기가 오류로 종료됐습니다. collector.log를 확인하세요.'
+                failure = 'Collector stopped with an error. Check collector.log.'
             return 130 if interrupted[0] else collector.returncode
     except BaseException as exc:
         failure = str(exc)
@@ -388,7 +408,7 @@ def run(config_path):
         try:
             wait_collection_stop(session,console,collector,local_only=bool(failure or interrupted[0]))
             if teleop is not None and teleop.poll() is None:
-                print('\n추종과 GELLO를 종료합니다. 저장 중인 에피소드는 완료를 기다립니다.', flush=True)
+                print('\nStopping following and GELLO. Waiting for pending saves.', flush=True)
             stop_process(teleop, timeout=90)
         finally:
             try:
@@ -428,7 +448,7 @@ def main():
         cfg = load_config(args.config)
         workflow, _ = gello_modules()
         workflow.load_settings(cfg['pipeline']['gello_config'])
-        print('설정 정상. SSH/카메라/로봇 연결 없음.')
+        print('Configuration OK. No SSH, camera or robot connections.')
         return 0
     if args.worker is not None:
         worker(args.config, args.worker)

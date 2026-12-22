@@ -16,7 +16,7 @@ import yaml
 
 SRC=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(SRC))
-spec=importlib.util.spec_from_file_location('dohyeon_collection_launcher',SRC/'main.py')
+spec=importlib.util.spec_from_file_location('franka_lab_collection_launcher',SRC/'main.py')
 launcher=importlib.util.module_from_spec(spec)
 sys.modules[spec.name]=launcher
 spec.loader.exec_module(launcher)
@@ -68,7 +68,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(base.read_bytes(),base_bytes)
 
     def test_user_yaml_changes_only_selected_parameters(self):
-        self.cfg['collector'].update(dataset_name='another_demo',language_instruction='블록 옮기기')
+        self.cfg['collector'].update(dataset_name='another_demo',language_instruction='Move the block')
         original=yaml.safe_load(Path(self.cfg['pipeline']['collector_config']).read_text())
         original['lerobot_dataset_collector']['ros__parameters'].update(self.cfg['collector'])
         with tempfile.TemporaryDirectory() as temp:
@@ -178,7 +178,7 @@ class LauncherTests(unittest.TestCase):
                  patch.object(launcher,'stop_process',side_effect=stop), \
                  patch.object(launcher.signal,'signal'):
                 if teleop_fails:
-                    with self.assertRaisesRegex(RuntimeError,'준비 실패'):launcher.run(SRC.parent/'config.yaml')
+                    with self.assertRaisesRegex(RuntimeError,'setup failed'):launcher.run(SRC.parent/'config.yaml')
                 else:self.assertEqual(launcher.run(SRC.parent/'config.yaml'),0)
             self.assertEqual(len(list((root/'sessions').glob('*/exit.json'))),1)
         return events

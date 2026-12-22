@@ -22,31 +22,31 @@ class ConnectionStatusTests(unittest.TestCase):
 
     def test_confirmed_usb_disconnect_identifies_camera(self):
         message=timeout_message({'GELLO':.05,'Franka':2.1,'enabled':2.1},2.,
-                                {'wrist_left':2.2},['손목 카메라'])
-        self.assertIn('손목 카메라 USB 연결 해제 확인',message)
-        self.assertNotIn('GELLO 관절값 수신 중단',message)
+                                {'wrist_left':2.2},['Wrist camera'])
+        self.assertIn('Wrist camera USB disconnected',message)
+        self.assertNotIn('GELLO joint updates stopped',message)
 
     def test_camera_stall_does_not_claim_usb_disconnect(self):
         message=timeout_message({'GELLO':.05,'enabled':2.1},2.,{'wrist_left':1.8})
-        self.assertIn('손목 카메라 영상과 로봇 상태 수신 지연',message)
-        self.assertIn('USB 연결 해제는 미확인',message)
+        self.assertIn('Wrist camera video and robot state delayed',message)
+        self.assertIn('USB disconnect unconfirmed',message)
 
     def test_gello_only_and_robot_only_are_distinct(self):
-        self.assertIn('GELLO 관절값 수신 중단',timeout_message({'GELLO':2.1,'Franka':.1},2.))
-        self.assertIn('로봇 상태/추종 상태 수신 중단',timeout_message({'GELLO':.1,'Franka':2.1},2.))
-        self.assertIn('함께 중단',timeout_message({'GELLO':2.1,'Franka':2.1},2.,{'wrist_left':2.1}))
+        self.assertIn('GELLO joint updates stopped',timeout_message({'GELLO':2.1,'Franka':.1},2.))
+        self.assertIn('Robot state or following updates stopped',timeout_message({'GELLO':.1,'Franka':2.1},2.))
+        self.assertIn('stopped together',timeout_message({'GELLO':2.1,'Franka':2.1},2.,{'wrist_left':2.1}))
 
     def test_only_matching_usb_ports_count_as_evidence(self):
         log='usb 2-9: USB disconnect, device number 1\nusb 2-5: USB disconnect, device number 3'
         with patch('connection_status.subprocess.run',return_value=SimpleNamespace(returncode=0,stdout=log)):
-            self.assertEqual(recent_usb_disconnects({'2-5':'손목 카메라'},1),['손목 카메라'])
+            self.assertEqual(recent_usb_disconnects({'2-5':'Wrist camera'},1),['Wrist camera'])
         with patch('connection_status.subprocess.run',return_value=SimpleNamespace(returncode=1,stdout=log)):
-            self.assertEqual(recent_usb_disconnects({'2-5':'손목 카메라'},1),[])
+            self.assertEqual(recent_usb_disconnects({'2-5':'Wrist camera'},1),[])
 
     def test_supervisor_preserves_collector_error(self):
         with tempfile.TemporaryDirectory() as directory:
-            (Path(directory)/'episode_flow.json').write_text(json.dumps({'error':'손목 카메라 USB 연결 해제 확인'}))
-            self.assertEqual(session_failure(directory),'손목 카메라 USB 연결 해제 확인')
+            (Path(directory)/'episode_flow.json').write_text(json.dumps({'error':'Wrist camera USB disconnected'}))
+            self.assertEqual(session_failure(directory),'Wrist camera USB disconnected')
 
 
 if __name__=='__main__':unittest.main()

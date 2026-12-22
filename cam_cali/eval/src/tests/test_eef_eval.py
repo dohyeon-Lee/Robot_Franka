@@ -209,7 +209,7 @@ class EefEvalTests(unittest.TestCase):
 
     def test_q_is_processed_before_any_live_command(self):
         settings = copy.deepcopy(self.settings)
-        settings['output_root'] = tempfile.mkdtemp(dir='/home/rllab2/dohyeon/Robot_Franka/.cache/tmp')
+        settings['output_root'] = tempfile.mkdtemp(dir=tempfile.gettempdir())
         runtime = Mock()
         runtime.config = self.config
         images = {key: np.zeros((480,640,3),np.uint8) for key in self.cameras}
@@ -221,7 +221,7 @@ class EefEvalTests(unittest.TestCase):
 
     def test_packet_camera_mismatch_fails_before_command(self):
         settings = copy.deepcopy(self.settings)
-        settings['output_root'] = tempfile.mkdtemp(dir='/home/rllab2/dohyeon/Robot_Franka/.cache/tmp')
+        settings['output_root'] = tempfile.mkdtemp(dir=tempfile.gettempdir())
         runtime = Mock()
         runtime.config = self.config
         bad = copy.deepcopy(self.packet)
@@ -234,7 +234,7 @@ class EefEvalTests(unittest.TestCase):
 
     def test_readonly_review_does_not_send_motion_or_hold(self):
         settings = copy.deepcopy(self.settings)
-        settings['output_root'] = tempfile.mkdtemp(dir='/home/rllab2/dohyeon/Robot_Franka/.cache/tmp')
+        settings['output_root'] = tempfile.mkdtemp(dir=tempfile.gettempdir())
         runtime = Mock()
         runtime.config = self.config
         runtime.poll.return_value = (self.packet,{key: np.zeros((480,640,3),np.uint8) for key in self.cameras})
@@ -245,7 +245,7 @@ class EefEvalTests(unittest.TestCase):
 
     def test_command_rpc_failure_exits_and_requests_hold(self):
         settings = copy.deepcopy(self.settings)
-        settings['output_root'] = tempfile.mkdtemp(dir='/home/rllab2/dohyeon/Robot_Franka/.cache/tmp')
+        settings['output_root'] = tempfile.mkdtemp(dir=tempfile.gettempdir())
         runtime = Mock()
         runtime.config = self.config
         runtime.poll.return_value = (self.packet,{key: np.zeros((480,640,3),np.uint8) for key in self.cameras})
@@ -257,10 +257,29 @@ class EefEvalTests(unittest.TestCase):
         runtime.robot.hold.assert_called_once()
 
     def test_applied_calibration_loads_without_hardware(self):
-        settings,runtime = load_settings(EVAL_ROOT/'config.yaml')
-        result = load_calibration(settings,runtime)
-        self.assertTrue(result['quality_passed'])
-        self.assertTrue(Path(result['_result_file']).is_file())
+        # Keep synthetic transforms in a disposable folder, never on the robot.
+        with tempfile.TemporaryDirectory(dir=tempfile.gettempdir()) as folder:
+            result_file = Path(folder) / 'result.json'
+            applied_file = Path(folder) / 'applied.json'
+            self.config['calibration_file'] = str(applied_file)
+            self.settings['calibration_result'] = 'auto'
+            result_file.write_text(json.dumps(dict(self.result, quality_passed=True)))
+            entries = {serial + '_left': {'pose': [0] * 6, 'result_file': str(result_file)}
+                       for serial in self.result['camera_serials'].values()}
+            applied_file.write_text(json.dumps(entries))
+            with patch('eval.src.settings.configured_serials', return_value=self.result['camera_serials']):
+                result = load_calibration(self.settings, self.config)
+                self.assertEqual(Path(result['_result_file']), result_file)
+                entries['w_left']['pose'][0] = 1
+                applied_file.write_text(json.dumps(entries))
+                with self.assertRaisesRegex(ValueError, 'transform differs'):
+                    load_calibration(self.settings, self.config)
+
+    def test_missing_calibration_is_rejected(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.config['calibration_file'] = str(Path(folder) / 'missing.json')
+            with self.assertRaises(FileNotFoundError):
+                load_calibration(self.settings, self.config)
 
 
 if __name__ == '__main__':

@@ -35,12 +35,12 @@ class EefOverlay:
 
     def projection(self,packet,native_size):
         if packet is None:
-            raise ValueError('영상과 일치하는 EEF 보정 정보 대기')
+            raise ValueError('Waiting for matching calibration data')
         item=packet['cameras'][self.camera]
         self.validate(item,native_size,wrist=False)
         g=np.asarray(packet['T_base_ee'],float)
         if g.shape!=(4,4) or not np.isfinite(g).all():
-            raise ValueError('EEF 자세 정보 없음')
+            raise ValueError('Missing end-effector pose')
         local=np.zeros(3) if self.offset is None else np.asarray(self.offset,float)
         point=(g@np.r_[local,1.])[:3]
         return self.project(point,np.asarray(item['T_base_camera'],float),np.asarray(item['K'],float),native_size)
@@ -49,7 +49,7 @@ class EefOverlay:
         from PIL import ImageDraw
         result=self.projection(packet,native_size)
         if result['uv'] is None:
-            return self.label+' · 카메라 뒤쪽'
+            return self.label+' - Behind camera'
         uv=np.asarray(result['uv'])*np.asarray(image.size)/native_size
         draw=ImageDraw.Draw(image)
         if result['status']=='inside':
@@ -68,4 +68,4 @@ class EefOverlay:
                 a=point-direction*9+np.array([-direction[1],direction[0]])*5
                 b=point-direction*9-np.array([-direction[1],direction[0]])*5
                 draw.polygon([tuple(point),tuple(a),tuple(b)],fill='#ffe066')
-        return self.label+(' · 노란 십자' if result['status']=='inside' else ' · 화면 밖 방향')
+        return self.label+(' - Yellow cross' if result['status']=='inside' else ' - Off-screen direction')

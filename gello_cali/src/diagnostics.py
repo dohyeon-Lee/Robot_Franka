@@ -62,7 +62,8 @@ def nuc_arguments(cfg):
     code = (ROOT/'src/nuc_diagnostics.py').read_text()
     program = code + '\nmain(' + repr(cfg) + ')\n'
     remote = shlex.join([cfg['nuc_python'], '-B', '-u', '-c', program])
-    return ['/bin/bash', '+m', '-ic', cfg['nuc_ssh_alias']+
+    wrapper = PRIVATE_ROOT / '_support/bin' / cfg['nuc_ssh_alias']
+    return ['/bin/bash', '+m', '-c', shlex.quote(str(wrapper))+
             ' -T -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -- '+shlex.quote(remote)]
 
 
@@ -162,18 +163,18 @@ class DiagnosticSession:
             deadline = time.monotonic()+8.
             while not (self.folder/'ready').exists():
                 if self.child.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError('진단 로거 시작 실패. '+str(self.folder/'logger.log'))
+                    raise RuntimeError('Failed to start the diagnostic logger. See '+str(self.folder/'logger.log'))
                 time.sleep(.05)
         except BaseException:
             self.__exit__(*sys.exc_info())
             raise
-        print('자동 진단 로그: '+str(self.folder), flush=True)
+        print('Automatic diagnostic log: '+str(self.folder), flush=True)
         return self
 
     def check(self):
         if self.child is not None and self.child.poll() is not None and not self.warned:
             self.warned = True
-            print('진단 로거가 중단됐습니다. 제어는 변경하지 않습니다. 로그: '+str(self.folder/'logger.log'), flush=True)
+            print('Diagnostic logger stopped. Control is unchanged. See '+str(self.folder/'logger.log'), flush=True)
 
     def __exit__(self, exc_type, exc, _traceback):
         if self.child is None:
@@ -190,13 +191,13 @@ class DiagnosticSession:
                     os.killpg(self.child.pid, signal.SIGKILL)
                     self.child.wait(timeout=2)
             if self.child.returncode:
-                print('진단 로거 종료 상태를 확인하세요: '+str(self.folder/'logger.log'), flush=True)
+                print('Check diagnostic logger exit status: '+str(self.folder/'logger.log'), flush=True)
             summary = self.folder/'nuc_summary.json'
             counts = json.loads(summary.read_text()) if summary.is_file() else {}
             if not counts.get('robot_state'):
-                print('NUC 상태 진단 기록이 없습니다. '+str(self.folder/'nuc.jsonl'), flush=True)
+                print('No NUC state diagnostics recorded. See '+str(self.folder/'nuc.jsonl'), flush=True)
             if counts.get('incomplete_controller_log'):
-                print('NUC 제어기 로그 파이프가 가득 찼거나 복사가 잘렸습니다. nuc.jsonl을 확인하세요.', flush=True)
+                print('NUC controller log pipe full or copy truncated. Check nuc.jsonl.', flush=True)
         finally:
             self.log.close()
 
@@ -249,7 +250,7 @@ def run(folder):
         rclpy.init(args=[])
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, stop)
-        node = rclpy.create_node('dohyeon_teleop_diagnostics_'+str(os.getpid()))
+        node = rclpy.create_node('franka_lab_teleop_diagnostics_'+str(os.getpid()))
         qos = QoSProfile(depth=500, reliability=ReliabilityPolicy.BEST_EFFORT)
         def subscribe(topic, cls):
             def record(msg, info):
@@ -270,7 +271,7 @@ def run(folder):
                       '/droid_ros/joint_velocities', '/droid_ros/cartesian_position', '/droid_ros/gripper_position'):
             subscribe(topic, Float64MultiArray)
         for topic in ('/droid_ros/action_enabled', '/gello/switch/record', '/gello/switch/success',
-                      '/gello/switch/failed', '/dohyeon/gello_cali/toggle_action', '/droid_ros/go_home'):
+                      '/gello/switch/failed', '/franka_lab/gello_cali/toggle_action', '/droid_ros/go_home'):
             subscribe(topic, Bool)
         for topic in ('/droid_ros/heartbeat', '/droid_ros/state_json', '/droid_ros/action_info_json',
                       '/droid_ros/timestamp_json'):

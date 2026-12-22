@@ -6,7 +6,7 @@ import sys
 import time
 
 from button_guard import ButtonGuard
-from connection_status import usb_camera_ports,recent_usb_disconnects,timeout_message,read_wrist_camera_outcome
+from connection_status import LABELS, usb_camera_ports,recent_usb_disconnects,timeout_message,read_wrist_camera_outcome
 
 ROOT=Path(__file__).resolve().parents[2]
 REQUIRED={'get_joint_smoothing_status','set_joint_smoothing','set_joint_serialization',
@@ -19,7 +19,7 @@ def require_backend(settings):
     try:
         client.connect(settings['robot_home']['nuc_endpoint'])
         if not REQUIRED.issubset(client._zerorpc_list()):
-            raise RuntimeError('NUC에서 업데이트된 ~/dohyeon/start_server.sh를 실행하세요.')
+            raise RuntimeError('Run the updated start_server.sh on the NUC.')
     finally:
         client.close()
 
@@ -68,7 +68,7 @@ class EpisodeFlow:
         if key=='record':
             if self.phase=='ready':
                 if not self.state.accept_button(True):
-                    self.owner.get_logger().warning('GELLO를 Franka 자세에 맞춘 뒤 record를 누르세요.')
+                    self.owner.get_logger().warning('Align GELLO with Franka before pressing Record.')
                     return
                 self.owner._start_episode()
                 if self.owner.recording:
@@ -92,7 +92,7 @@ class EpisodeFlow:
             if self.state.enabled==target and received>=sent:
                 self.pending=None
             elif now-sent>2:
-                raise RuntimeError('추종 전환 응답이 없습니다. HOME을 시작하지 않습니다.')
+                raise RuntimeError('No response to following change. HOME will not start.')
         if self.pending is None and self.state.enabled is not None and self.state.enabled!=self.desired:
             self.publish()
             self.pending=(self.desired,now)
@@ -105,7 +105,7 @@ class EpisodeFlow:
                 if self.state.fresh() and self.state.enabled is False:
                     self.state.ready=True;self.phase='ready'
                 elif self.clock()-self.started_at>10:
-                    raise RuntimeError('수집 토픽 준비 시간이 초과됐습니다.')
+                    raise RuntimeError('Timed out waiting for collection topics.')
             elif not self.state.fresh():
                 now=self.clock()
                 ages={name:now-self.state.latest.get(name,(None,-math.inf))[1]
@@ -123,7 +123,7 @@ class EpisodeFlow:
                 self.home=self.client.advance_collection_home(self.home['id'])
                 if self.home['phase']=='complete':self.phase='ready'
                 elif self.home['phase'] in ('error','cancelled'):
-                    raise RuntimeError(self.home.get('error') or 'HOME이 중단됐습니다.')
+                    raise RuntimeError(self.home.get('error') or 'HOME interrupted.')
         except Exception as exc:
             self.error=str(exc)
             success=False
@@ -136,11 +136,11 @@ class EpisodeFlow:
                 ages,cameras=self._timeout_context
                 disconnected=recent_usb_disconnects(self.usb_ports,max(self.started_wall,time.time()-8))
                 self.error=timeout_message(ages,self.state.cfg['topic_max_age_s'],cameras,disconnected)
-                if '손목 카메라' in disconnected:
+                if LABELS['wrist_left'] in disconnected:
                     selected=read_wrist_camera_outcome(self.folder,self.wrist_camera_error_outcome)
                     success=selected=='success'
                     if self.owner.recording:
-                        self.error+=' 녹화 결과: '+('성공' if success else '실패')+' (UI 선택).'
+                        self.error+=' Recording outcome is '+('success' if success else 'failure')+' (UI selection).'
             self.close(success_if_recording=success)
             self.owner.get_logger().error(self.error)
         self._write()
@@ -196,7 +196,7 @@ def episode_collector_class(base_class,settings,folder,client_factory=None,wrist
             if not status.get('enabled'):self._flow_client.set_joint_smoothing(True)
             status=self._flow_client.get_joint_smoothing_status()
             if not (status.get('serialization_enabled') and status.get('enabled')):
-                raise RuntimeError('직렬화·스무딩 ON 설정을 확인하지 못했습니다.')
+                raise RuntimeError('Could not verify serialization and smoothing settings.')
             self._flow_toggle=self.create_publisher(Bool,TOGGLE_TOPIC,10)
             self._flow=EpisodeFlow(self,self._flow_state,self._flow_client,
                 settings['calibration']['reference_joints_rad'],folder,
@@ -217,7 +217,7 @@ def episode_collector_class(base_class,settings,folder,client_factory=None,wrist
             stamp=self.latest_action_stamp
             now=self.get_clock().now().nanoseconds/1e9
             if self.latest_action is None or stamp is None or not 0<=now-stamp<=settings['verification']['topic_max_age_s']:
-                self.get_logger().error('Recording not started: 수집기가 최신 action을 받지 못했습니다. QoS/관절값 수신을 확인하세요.')
+                self.get_logger().error('Recording not started: No recent action. Check QoS and joint updates.')
                 return
             return super()._start_episode()
 
@@ -247,7 +247,7 @@ def episode_collector_class(base_class,settings,folder,client_factory=None,wrist
                     if self._flow_state.enabled is False and self._flow.pending is None:break
                     rclpy.spin_once(self,timeout_sec=0.03)
             except Exception as exc:
-                self.get_logger().warning('종료 중 추종 응답 확인 실패: '+str(exc))
+                self.get_logger().warning('Could not confirm following state on exit. '+str(exc))
             finally:
                 self._flow_client.close()
                 path=Path(folder)/'collection_stopped.json'

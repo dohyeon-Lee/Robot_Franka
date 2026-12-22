@@ -1,6 +1,5 @@
 """Synthetic/offline tests only. Never starts a ROS node or hardware driver."""
 import copy
-import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -184,14 +183,14 @@ class CalibrationTests(unittest.TestCase):
         np.testing.assert_allclose(np.asarray(packet['T_base_ee'])[:3, 3], [.4, 0, .5])
 
     def test_apply_preserves_other_entries_and_makes_backup(self):
-        session = Path(tempfile.mkdtemp(prefix='cali_apply_test_', dir='/home/rllab2/dohyeon/Robot_Franka/.cache/tmp'))
+        session = Path(tempfile.mkdtemp(prefix='cali_apply_test_', dir=tempfile.gettempdir()))
         config = copy.deepcopy(self.config)
         config['calibration_file'] = str(session / 'calibration_info.json')
         original = {'other_serial_left': {'pose': [1, 2, 3, 0, 0, 0], 'timestamp': 1}}
         target = Path(config['calibration_file'])
         target.write_text(json.dumps(original))
         current_calibration = Path(self.config['calibration_file'])
-        original_hash = hashlib.sha256(current_calibration.read_bytes()).hexdigest()
+        original_bytes = current_calibration.read_bytes() if current_calibration.exists() else None
         serials = configured_serials()
         report = {'quality_passed': True, 'input_sha256': {}, 'config': config,
                   'camera_serials': {k: serials[k] for k in [config['wrist_camera'], config['external_camera']]},
@@ -201,7 +200,7 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(saved['other_serial_left'], original['other_serial_left'])
         self.assertIn(serials[config['wrist_camera']] + '_left', saved)
         self.assertEqual(len(list(session.glob('*.bak'))), 1)
-        self.assertEqual(hashlib.sha256(current_calibration.read_bytes()).hexdigest(), original_hash)
+        self.assertEqual(current_calibration.read_bytes() if current_calibration.exists() else None, original_bytes)
         report['quality_passed'] = False
         with self.assertRaisesRegex(ValueError, 'failed'):
             apply_result(session, report)

@@ -24,15 +24,8 @@ PRIVATE_ROOT = ROOT.parent.resolve()
 
 def private_path(path):
     path = Path(path).expanduser().resolve()
-    # Archived calibration results/configs retain their original capture paths.
-    # Resolve those paths after the workspace move without modifying raw data.
-    legacy_root = PRIVATE_ROOT.parent
-    if not path.is_relative_to(PRIVATE_ROOT) and path.is_relative_to(legacy_root):
-        relative = path.relative_to(legacy_root)
-        if not relative.parts or relative.parts[0] not in ('Skill_Boundary_Detector', 'Robot_Franka'):
-            path = (PRIVATE_ROOT / relative).resolve()
     if not path.is_relative_to(PRIVATE_ROOT):
-        raise ValueError('Output/configuration writes must stay inside /home/rllab2/dohyeon/Robot_Franka')
+        raise ValueError(f'Output/configuration writes must stay inside {PRIVATE_ROOT}')
     return path
 
 
@@ -60,8 +53,9 @@ def load_config(path):
         raise ValueError('Need at least 3 fit poses and a separate holdout pose; defaults 12+3 recommended')
     if not 0 <= config.get('max_fit_outlier_fraction', .2) < .5:
         raise ValueError('max_fit_outlier_fraction must be >=0 and <0.5')
-    private_path(config['output_root'])
-    private_path(config['calibration_file'])
+    for key in ('output_root', 'calibration_file'):
+        value = Path(config[key]).expanduser()
+        config[key] = str(private_path(Path(path).resolve().parent / value))
     from src.motion import validate_motion
     validate_motion(config)
     resolution = config['runtime']['camera_resolution']
@@ -155,7 +149,7 @@ def apply_result(session, result):
     entries = {}
     for key, matrix_name in [(config['wrist_camera'], 'T_ee_wrist'), (config['external_camera'], 'T_base_external')]:
         if actual.get(key) != result['camera_serials'][key]:
-            raise ValueError('Camera serial does not match current Dohyeon DROID configuration: ' + key)
+            raise ValueError('Camera serial does not match current DROID configuration: ' + key)
         matrix = np.asarray(result[matrix_name], float)
         if matrix.shape != (4, 4) or not np.isfinite(matrix).all() or not np.allclose(matrix[3], [0, 0, 0, 1]):
             raise ValueError('Invalid calibration matrix')
@@ -181,11 +175,11 @@ def apply_result(session, result):
     atomic_json(session / 'applied.json', {'calibration_file': str(destination), 'backup': str(backup) if backup else None,
                                           'entries_updated': list(entries), 'hardware_commands_sent': False})
     print('Applied only these camera entries:', ', '.join(entries))
-    print('The next Dohyeon recording node launch will load these camera extrinsics.')
+    print('The next recording node launch will load these camera extrinsics.')
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Dohyeon autonomous ChArUco calibration. workflow/capture move the robot; check/plan/test are offline.')
+    parser = argparse.ArgumentParser(description='Autonomous ChArUco calibration. workflow/capture move the robot; check/plan/test are offline.')
     parser.add_argument('--config', default=str(ROOT / 'config.yaml'))
     parser.add_argument('command', nargs='?', default='workflow', choices=['workflow', 'capture', 'resume', 'solve', 'eval', 'apply', 'check', 'board', 'plan', 'detect', 'test'])
     parser.add_argument('--session', help='Existing session directory for solve/eval/apply')
@@ -234,8 +228,8 @@ def main():
         from src.runtime import CalibrationRuntime
         session = new_session(config)
         print('Session:', session, flush=True)
-        print('자동 캘리브레이션: 카메라/NUC 연결 → HOME → 보드 검출 → 제한 범위 이동/정지/촬영.', flush=True)
-        print('보드는 책상에 고정하세요. 다른 franka_ros/record 프로그램은 종료하고, 로봇의 HOME 및 촬영 경로를 비워두세요.', flush=True)
+        print('Automatic calibration: connect cameras and NUC, move to HOME, detect the board, then move within limits and stop for each capture.', flush=True)
+        print('Secure the board to the table. Stop other franka_ros and recording programs. Clear the HOME and capture paths.', flush=True)
         with CalibrationRuntime(config, move_home=config['motion']['home_on_start']) as runtime:
             capture_automatically(runtime, session)
             if args.command == 'capture':

@@ -2,6 +2,8 @@
 from collections import OrderedDict
 import fcntl
 import json
+from pathlib import Path
+import subprocess
 import threading
 import time
 
@@ -11,9 +13,21 @@ import numpy as np
 from .geometry import matrix_pose6
 
 
+def check_home(config):
+    from droid.misc.parameters import nuc_ip
+    if config['runtime']['nuc_endpoint'] != f'tcp://{nuc_ip}:4242':
+        raise ValueError('Preflight is configured for the lab NUC only')
+    script = Path(__file__).resolve().parents[2] / 'check_posture.sh'
+    target = json.dumps(config['motion']['home_joints_rad'], allow_nan=False)
+    subprocess.run([str(script), '--home'], input=target, text=True, check=True, timeout=25)
+
+
 class RobotConnection:
     def __init__(self, config, allow_initialize, client=None):
-        if client is None:
+        self.hardware = client is None
+        if self.hardware:
+            if allow_initialize:
+                check_home(config)
             import zerorpc
             client = zerorpc.Client(timeout=3, heartbeat=20)
             client.connect(config['runtime']['nuc_endpoint'])
@@ -71,11 +85,13 @@ class RobotConnection:
         return state, stamps
 
     def home(self):
+        if self.hardware:
+            check_home(self.config)
         target = np.asarray(self.config['motion']['home_joints_rad'], float)
         tolerance = float(self.config['motion'].get('home_joint_tolerance_rad', .04))
         if not np.isfinite(tolerance) or not 0 < tolerance <= .06:
             raise ValueError('HOME joint arrival tolerance must be in (0, 0.06] rad')
-        print('HOME 이동 시작: 기존 DROID joint reset을 사용합니다. 그리퍼는 열지 않습니다.', flush=True)
+        print('Moving to HOME with the DROID joint reset. The gripper will not open.', flush=True)
         self.motion_started = True
         self.client.update_joints(target.tolist(), False, True, None, timeout=30)
         state, _ = self.state()
@@ -181,7 +197,7 @@ class CalibrationRuntime:
             if not rclpy.ok():
                 rclpy.init(args=[])
                 self.owns_ros = True
-            self.node = Node('dohyeon_cam_cali_runtime')
+            self.node = Node('franka_lab_cam_cali_runtime')
             # Discover an existing DROID control node before opening cameras or moving.
             deadline = time.monotonic() + self.config['runtime']['discovery_wait_s']
             while time.monotonic() < deadline:

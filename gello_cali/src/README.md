@@ -28,7 +28,7 @@ ros2 launch gello_driver gello.launch.py
 아래 인터페이스를 사용합니다. `calibrate`, `verify`, `dry-run`은 설정에 따라 HOME 이동을 수행합니다.
 
 ```bash
-cd /home/rllab2/dohyeon/Robot_Franka/gello_cali
+cd ~/dohyeon/Robot_Franka/gello_cali
 ./run.sh              # HOME → 기존 보정 읽기 → 개인 offset 저장 → 추종 확인
 ./run.sh verify       # 저장한 고정 offset 재사용 → HOME → 추종 확인
 ./run.sh dry-run      # HOME/보정 읽기만 수행. 저장/검증 시작 생략

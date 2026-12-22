@@ -3,7 +3,7 @@
 NUC에서 `~/dohyeon/start_server.sh`를 실행한 뒤 작업 PC에서 실행합니다.
 
 ```bash
-cd /home/rllab2/dohyeon/Robot_Franka/collect_data
+cd ~/dohyeon/Robot_Franka/collect_data
 ./run.sh
 ```
 

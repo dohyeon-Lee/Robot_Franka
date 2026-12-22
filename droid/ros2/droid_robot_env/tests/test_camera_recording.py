@@ -25,7 +25,7 @@ Collector = module.LeRobotDatasetCollectorNode
 class CameraRecordingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.workspace = Path(tempfile.mkdtemp(prefix='camera_recording_', dir='/home/rllab2/dohyeon/Robot_Franka/.cache/tmp'))
+        cls.workspace = Path(tempfile.mkdtemp(prefix='camera_recording_', dir=tempfile.gettempdir()))
         rclpy.init(args=['test', '--ros-args', '--params-file', str(DIRECTORY / 'config/lerobot_dataset_collector.yaml'),
                          '-p', f'dataset_root:={cls.workspace}', '-p', 'dataset_name:=synthetic',
                          '-p', 'language_instruction:=synthetic test', '-p', 'use_lerobot_videos:=true'])

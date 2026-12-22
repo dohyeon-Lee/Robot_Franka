@@ -3,7 +3,7 @@
 ## 실행
 
 ```bash
-cd /home/rllab2/dohyeon/Robot_Franka/cam_cali/eval
+cd ~/dohyeon/Robot_Franka/cam_cali/eval
 ./run.sh
 ```
 
@@ -44,7 +44,7 @@ DROID 작성자는 `cartesian_position`을 실제 집게 TCP가 아니라 팔과
 
 `calibration_result: auto`는 현재 Dohyeon `calibration_info.json`의 두 카메라 항목이 참조하는 **같은 성공 결과 파일**을 읽는다. 결과의 serial, 변환, 입력 파일 hash, 현재 적용 변환의 일치 여부를 검사한다. 단순히 가장 최근 세션을 선택하지 않으므로 실패한 결과를 잘못 읽지 않는다.
 
-출력은 `/home/rllab2/dohyeon/Robot_Franka/datasets/calibration/eef_eval_sessions/시각/`이다. `session.json`, 1초 간격 `feedback.jsonl`, S로 저장한 PNG/JSON, 종료 상태 `finished.json`이 생성된다.
+출력은 `~/dohyeon/Robot_Franka/datasets/calibration/eef_eval_sessions/시각/`이다. `session.json`, 1초 간격 `feedback.jsonl`, S로 저장한 PNG/JSON, 종료 상태 `finished.json`이 생성된다.
 
 ```bash
 ./run.sh check    # 저장된 보정/설정 확인만, 장비 접근 없음

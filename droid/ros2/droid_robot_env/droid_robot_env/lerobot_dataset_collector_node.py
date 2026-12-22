@@ -16,7 +16,7 @@ from rclpy.parameter import Parameter
 from sensor_msgs.msg import CompressedImage, Image
 from std_msgs.msg import Bool, Float64MultiArray, String
 
-from droid.camera_utils.recording_metadata import validate_camera
+from droid.camera_utils.recording_metadata import image_intrinsics, validate_camera
 
 
 def _default_config_path() -> Path:
@@ -110,6 +110,7 @@ class LeRobotDatasetCollectorNode(Node):
         self.declare_parameter("robot_state_topics", Parameter.Type.STRING_ARRAY)
         self.declare_parameter("camera_topics", Parameter.Type.STRING_ARRAY)
         self.declare_parameter("record_camera_metadata", True)
+        self.declare_parameter("record_camera_extrinsics", True)
         self.declare_parameter("camera_metadata_topic", "/droid_ros/camera_calibration")
         self.declare_parameter("max_camera_age_sec", 1.0)
         self.declare_parameter("applied_action_topic", "/droid_ros/applied_action")
@@ -128,6 +129,7 @@ class LeRobotDatasetCollectorNode(Node):
 
         self.latest = LatestObservation()
         self.record_camera_metadata = bool(self.get_parameter("record_camera_metadata").value)
+        self.record_camera_extrinsics = self.get_parameter("record_camera_extrinsics").value
         self.camera_metadata_packets = OrderedDict()
         self._last_camera_warning = -float("inf")
         self.latest_action: Optional[List[float]] = None
@@ -307,11 +309,23 @@ class LeRobotDatasetCollectorNode(Node):
                 raise ValueError(f"Camera {key} image is stale or uses a different clock ({age:.2f}s)")
             packet = self.camera_metadata_packets.get(stamp)
             if packet is None or key not in packet["cameras"]:
-                raise ValueError(f"Waiting for timestamp-matched metadata for {key}. Restart the Dohyeon robot node with publish_camera_metadata=true.")
+                raise ValueError(f"Waiting for timestamp-matched metadata for {key}. Restart the Franka robot node with publish_camera_metadata=true.")
             item = packet["cameras"][key]
             image = self.latest.images[key]
             try:
-                validate_camera(item, [image.shape[1], image.shape[0]], wrist=key.startswith("wrist_"))
+                size = [image.shape[1], image.shape[0]]
+                if self.record_camera_extrinsics:
+                    validate_camera(item, size, wrist=key.startswith("wrist_"))
+                else:
+                    # Keep exact stamp matching, image freshness and pinhole checks.
+                    if item.get("image_size") != size:
+                        raise ValueError("Camera image size mismatch")
+                    image_intrinsics(item.get("K"), size, size)
+                    item = {field: item[field] for field in
+                            ("serial", "image_size", "native_image_size", "image_model", "K")
+                            if field in item}
+                    item.update(valid=False, calibration_status="uncalibrated",
+                                errors=["Extrinsics disabled for this recording"])
             except ValueError as exc:
                 raise ValueError(f"{key}: {exc}") from exc
             result[key] = {"camera": deepcopy(item), "stamp_ns": stamp,
@@ -323,10 +337,12 @@ class LeRobotDatasetCollectorNode(Node):
         for topic in self._get_camera_topics():
             key = self._camera_key_from_topic(topic)
             for kind, shape, dtype in [("camera_intrinsics", (3, 3), "float64"),
-                                       ("camera_extrinsics", (4, 4), "float64"),
                                        ("camera_image_size", (2,), "int64"),
                                        ("camera_stamp_ns", (1,), "int64")]:
                 features[f"observation.{kind}.{key}"] = {"dtype": dtype, "shape": shape}
+            if not self.record_camera_extrinsics:
+                continue
+            features[f"observation.camera_extrinsics.{key}"] = {"dtype": "float64", "shape": (4, 4)}
             if key.startswith("wrist_"):
                 features[f"observation.camera_extrinsics_ee.{key}"] = {"dtype": "float64", "shape": (4, 4)}
         return features
@@ -336,9 +352,11 @@ class LeRobotDatasetCollectorNode(Node):
         for key, metadata in step["camera_metadata"].items():
             item = metadata["camera"]
             frame[f"observation.camera_intrinsics.{key}"] = np.asarray(item["K"], dtype=np.float64)
-            frame[f"observation.camera_extrinsics.{key}"] = np.asarray(item["T_base_camera"], dtype=np.float64)
             frame[f"observation.camera_image_size.{key}"] = np.asarray(item["image_size"], dtype=np.int64)
             frame[f"observation.camera_stamp_ns.{key}"] = np.asarray([metadata["stamp_ns"]], dtype=np.int64)
+            if not self.record_camera_extrinsics:
+                continue
+            frame[f"observation.camera_extrinsics.{key}"] = np.asarray(item["T_base_camera"], dtype=np.float64)
             if key.startswith("wrist_"):
                 frame[f"observation.camera_extrinsics_ee.{key}"] = np.asarray(item["T_ee_camera"], dtype=np.float64)
         return frame
@@ -522,6 +540,9 @@ class LeRobotDatasetCollectorNode(Node):
                 "timestamps": "camera_stamp_ns is ROS publication time, not exposure time. Metadata and images are matched by exact publication stamp; robot and camera acquisition are not hardware synchronized.",
                 "first_frame": steps[0]["camera_metadata"],
             }
+            if not self.record_camera_extrinsics:
+                description["calibration_status"] = "uncalibrated"
+                description["extrinsics"] = None
             target = destination / f"episode_{saved_episode_index:06d}.json"
             with target.open("x") as handle:
                 json.dump(description, handle, indent=2)

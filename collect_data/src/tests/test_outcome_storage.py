@@ -33,7 +33,7 @@ class OutcomeTests(unittest.TestCase):
                 def __init__(self):
                     self.dataset_dir=root;self.lerobot_root=root/'lerobot'
                     self.episode_id=self._next_episode_id();self.lerobot_dataset=None
-                    self.record_camera_metadata=True;self.state_keys=[]
+                    self.record_camera_extrinsics=True;self.record_camera_metadata=True;self.state_keys=[]
                 def _state_vector(self,step):return np.asarray([.1,.2],dtype=np.float32)
                 def _state_names(self,step):return ['a','b']
                 def _repo_id(self):return 'local/outcome_test'
