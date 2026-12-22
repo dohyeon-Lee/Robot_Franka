@@ -13,7 +13,7 @@
 
 ## 설정을 바꿀 때
 
-보정 및 수집 YAML의 상대 경로는 해당 YAML 폴더가 기준입니다. 카메라 보드는 9 × 14칸, 한 칸 18.9 mm, 마커 13.23 mm, DICT_5X5_100으로 설정돼 있습니다. 새 인쇄물의 실제 치수를 측정해 맞추세요. 값을 바꾼 뒤 아래 오프라인 테스트를 실행합니다.
+The Calib.io ChArUco board uses 9 rows and 14 columns (20 mm) and 15 mm markers. Check the [board settings](../cam_cali/src/README.md) against the print. After editing `cam_cali/config.yaml.in`, run `./install.sh` from the repository root and repeat the offline tests below.
 
 ```bash
 ./cam_cali/run.sh test

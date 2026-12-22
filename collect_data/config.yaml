@@ -54,10 +54,10 @@ ui:
 
 collector:
   # Use a new dataset_name when switching between calibrated and uncalibrated data.
-  record_camera_extrinsics: false
-  dataset_name: test_demo
+  record_camera_extrinsics: true
+  dataset_name: play_data_snu
   dataset_root: ../datasets
-  lerobot_repo_id: local/test_demo
-  language_instruction: "test_demo"  # Example: "Put the red block in the bowl."
+  lerobot_repo_id: local/play_data_snu
+  language_instruction: "Interact with objects"  # Example: "Put the red block in the bowl."
   operator: franka_lab
   fps: 15.0

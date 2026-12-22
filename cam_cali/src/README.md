@@ -67,7 +67,7 @@ cd ~/dohyeon/Robot_Franka/cam_cali
 
 ## 보드와 계산 방법
 
-보드 표기는 **ChArUco 9×14 squares, square 20 mm, marker 14 mm, DICT_5X5_100, OpenCV 4.6 layout**, 패턴 영역 180×280 mm이다. 하지만 현재 실물에서 연속된 정사각형 5칸을 재면 약 94~95mm로, 표기보다 축소되어 있다. 현재 YAML은 측정 범위의 중간값인 **square 18.9mm**를 사용한다. marker는 균일 축소를 가정해 원래 14/20 비율을 유지한 **13.23mm**로 설정했다. 실제 패턴 영역은 이 설정에서 약 170.1×264.6mm이다. 자로 더 정확히 측정하면 그 실측값을 우선한다. `legacy_pattern: false`이며 기존 DROID의 marker 16mm 설정은 사용하지 않는다. `./run.sh board`는 패턴 배열 비교용 그림이다.
+The Calib.io ChArUco board has 9 rows and 14 columns (OpenCV size 14 × 9), 20 mm per square and 15 mm per marker. The pattern measures 280 × 180 mm without margins. Verify that five printed squares measure 100 mm. The configuration assumes `DICT_5X5_100`, IDs 0–62 and `legacy_pattern: false`. Compare the print with `./run.sh board` and check both views with `./run.sh detect --once` before automatic calibration. Edit `cam_cali/config.yaml.in` and run `./install.sh` from the repository root to change boards. Start a new session after changing boards.
 
 보드를 그리퍼에 붙이지 않고 책상에 고정한다. 두 카메라가 같은 보드를 관찰한다. 손목 카메라의 여러 자세로 hand–eye를 구한 뒤 보드의 base 좌표계를 통해 외부 카메라 변환을 구한다. 정의는 `T_a_b @ p_b = p_a`이다.
 
