@@ -1,6 +1,8 @@
 # Keep start_server.sh running on the NUC. Interpolation defaults to ON.
 # Run ./run.sh on the workstation to launch GELLO, recording, and collection.
 pipeline:
+  # HD720 capture rate for both ZED cameras (15, 30, or 60). Dataset FPS is separate.
+  camera_fps: 30
   gello_config: ../gello_cali/config.yaml
   collector_source: ../droid/ros2/droid_robot_env/droid_robot_env/lerobot_dataset_collector_node.py
   collector_config: ../droid/ros2/droid_robot_env/config/lerobot_dataset_collector.yaml
@@ -30,7 +32,7 @@ encoding:
 saving:
   enabled: true
   # Outcome if a wrist camera USB error stops recording. Adjustable in the UI.
-  wrist_camera_error_outcome: failure
+  wrist_camera_error_outcome: success # success | failure | auto_fail 
   # Trim the last three seconds for successes, failures, and automatic failure saves.
   # Skip demos no longer than the trim interval. Set to 0 to disable trimming.
   trim_tail_s: 3.0
@@ -55,9 +57,9 @@ ui:
 collector:
   # Use a new dataset_name when switching between calibrated and uncalibrated data.
   record_camera_extrinsics: true
-  dataset_name: play_data_snu
+  dataset_name: play_data_snu_2
   dataset_root: ../datasets
-  lerobot_repo_id: local/play_data_snu
+  lerobot_repo_id: local/play_data_snu_2
   language_instruction: "Interact with objects"  # Example: "Put the red block in the bowl."
   operator: franka_lab
   fps: 15.0

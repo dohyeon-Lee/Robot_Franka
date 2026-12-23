@@ -1,3 +1,4 @@
+import os
 from copy import deepcopy
 
 import cv2
@@ -119,9 +120,16 @@ class ZedCamera:
             self.resizer_resolution = self.traj_resolution
 
         # Set Mode #
-        change_settings = self._current_params != standard_params
-        if change_settings:
-            self._configure_camera(standard_params)
+        params = standard_params.copy()
+        if "FRANKA_ZED_CAPTURE_FPS" in os.environ:
+            params["camera_fps"] = int(os.environ["FRANKA_ZED_CAPTURE_FPS"])
+        if self._current_params != params:
+            self._configure_camera(params)
+        # A ZED can retain manual settings from a previous session.
+        status = self._cam.set_camera_settings(sl.VIDEO_SETTINGS.AEC_AGC, 1)
+        if status != sl.ERROR_CODE.SUCCESS:
+            self.disable_camera()
+            raise RuntimeError(f"ZED {self.serial_number}: cannot enable auto exposure and gain: {status}")
         self.current_mode = "trajectory"
 
     def _configure_camera(self, init_params):
