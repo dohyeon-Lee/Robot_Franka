@@ -52,10 +52,12 @@ def joint_alignment(flow, now_ns):
 
 
 class Window:
-    def __init__(self, session, max_offset_mm):
+    def __init__(self, session):
         self.session = session
-        self.max_offset_mm = max_offset_mm
-        self.offset_mm = 0.0      # How far the residual has moved the robot away from GELLO
+        self.offset_mm = 0.0      # How far the residual has moved the hand away from GELLO
+        self.turn_deg = 0.0       # And turned it
+        self.closed = False
+        self.changed_by = ""      # Who changed the gripper last
         self.frames = {}          # camera: (receive time, JPEG bytes)
         self.photos = {}          # Tk needs a live reference to each displayed image
         self.drawn = {}           # camera: (receive time, panel size) already on screen
@@ -200,10 +202,20 @@ class Window:
         self.record.configure(bg="#1971c2" if pressed else NEUTRAL[0], fg="white" if pressed else TEXT)
 
     def show_offset(self):
-        offset_mm = self.offset_mm if self.phase == "following" else 0.0
-        near_limit = offset_mm > 0.9 * self.max_offset_mm
-        self.offset.configure(text=f"보정 누적 {offset_mm:.0f} / {self.max_offset_mm:.0f} mm",
-                              foreground=BAD[1] if near_limit else TEXT)
+        if self.phase != "following":
+            self.offset.configure(text="")
+            return
+        gripper = "닫힘" if self.closed else "열림"
+        by = f" ({self.changed_by})" if self.changed_by else ""
+        self.offset.configure(text=f"보정 누적 {self.offset_mm:.0f} mm · {self.turn_deg:.0f}°   그리퍼: {gripper}{by}")
+
+    def on_observation(self, observation):
+        self.offset_mm = math.hypot(*observation["offset"]) * 1000
+        self.turn_deg = math.degrees(math.hypot(*observation["turn"]))
+        self.closed = observation["closed"][0] > 0.5
+        if observation["step"][0] == 0:
+            self.changed_by = ""
+        self.changed_by = {1: "사람", 2: "policy"}.get(int(observation["changed_by"][0]), self.changed_by)
 
     def show_camera(self, camera):
         if camera not in self.frames:
@@ -235,18 +247,14 @@ class Window:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--session", type=Path, required=True)
-    parser.add_argument("--max-offset-mm", type=float, required=True)
     args = parser.parse_args()
-    window = Window(args.session, args.max_offset_mm)
+    window = Window(args.session)
 
     import rclpy
     from rclpy.qos import QoSProfile, ReliabilityPolicy
     from sensor_msgs.msg import CompressedImage
     from std_msgs.msg import Bool, Float64MultiArray
     from observation import OBSERVATION_TOPIC, unpack
-
-    def on_observation(msg):
-        window.offset_mm = math.hypot(*unpack(msg.data)["offset"]) * 1000
 
     rclpy.init(args=[])
     node = rclpy.create_node("teleassist_ui")
@@ -256,7 +264,8 @@ def main():
                                  lambda msg, camera=camera: window.on_image(camera, msg), latest_only)
     node.create_subscription(Bool, "/gello/switch/record", window.on_record, 10)
 
-    node.create_subscription(Float64MultiArray, OBSERVATION_TOPIC, on_observation, 1)
+    node.create_subscription(Float64MultiArray, OBSERVATION_TOPIC,
+                             lambda msg: window.on_observation(unpack(msg.data)), 1)
 
     def receive():
         for _ in range(8):

@@ -9,7 +9,9 @@ import numpy as np
 
 from kinematics import FrankaArm
 from probe import STILL_S, schedule
-from report import learning_summary, probe_moves, save_report, steering_per_grasp, stillest_window, tracking
+from observation import HUMAN, POLICY
+from report import (gripper_changes, learning_summary, probe_moves, save_report, steering_per_grasp,
+                    stillest_window, tracking)
 
 
 class ReportTests(unittest.TestCase):
@@ -25,14 +27,22 @@ class ReportTests(unittest.TestCase):
         self.assertLess(result["error_rad"].max(), 1e-3)
 
     def test_steering_is_counted_between_grasps(self):
-        gripper, motion = np.zeros((1200, 1)), np.zeros((1200, 3))
+        config = {"control_hz": 15.0, "reward": {"moving_mm": 1.5, "moving_deg": 0.5}}
+        closed, human, pull = np.zeros((1200, 1)), np.zeros((1200, 6)), np.zeros(1200)
         for number in range(8):                       # A grasp every 10 s, steering 6 s and later 2 s
             start = number * 150
-            gripper[start + 1:start + 60] = 1.0
-            motion[start + 60:start + (150 if number < 4 else 90), 0] = 0.005
-        text = steering_per_grasp({"gripper": gripper, "human_motion": motion}, 15.0)
-        self.assertIn("처음 6.0초 → 마지막 2.0초 (잡기 8번", text)
-        self.assertIn("계산하지 않음", steering_per_grasp({"gripper": gripper[:200], "human_motion": motion[:200]}, 15.0))
+            closed[start + 1:start + 60] = 1.0
+            human[start + 60:start + (150 if number < 4 else 90), 0 if number % 2 else 5] = 0.02
+        step = {"closed": closed, "human": human, "pull": pull}
+        self.assertIn("처음 6.0초 → 마지막 2.0초 (잡기 8번", steering_per_grasp(step, config))
+        short = {name: values[:200] for name, values in step.items()}
+        self.assertIn("계산하지 않음", steering_per_grasp(short, config))
+
+    def test_gripper_changes_count_quick_reverts_only(self):
+        changed_by = np.zeros(200)
+        changed_by[[10, 20, 50, 150]] = [POLICY, HUMAN, POLICY, HUMAN]    # Reverted after 10 and after 100 steps
+        step = {"changed_by": changed_by, "step": np.arange(200)}
+        self.assertEqual(gripper_changes(step), (2, 2, 1))
 
     def test_learning_curve_has_one_line_per_minute(self):
         records = [{"t": 2.0 * i, "steps": 30 * i, "updates": 0 if i < 30 else i,
@@ -72,12 +82,13 @@ class ReportTests(unittest.TestCase):
         step_t, requested = np.array([t for t, _ in steps]), np.array([dx for _, dx in steps])
         state_t = np.arange(0, steps[-1][0] + 2, 1 / 15)
         # A robot that realises 80% of every residual step.
-        residual = np.array([0.8 * requested[step_t <= t].sum(axis=0) for t in state_t])
+        residual = np.array([0.8 * requested[step_t <= t, :3].sum(axis=0) for t in state_t])
         positions = np.array([ee(gello(t)) for t in state_t]) + residual
         joints = np.array([gello(t) for t in state_t])
         ee_pose = np.hstack([positions, np.zeros((len(positions), 3))])
+        requested = np.hstack([requested, np.zeros_like(requested)])    # Hand frame = base frame here
         moves = probe_moves({
-            "step": {"t": step_t, "residual_requested": requested, "residual": requested},
+            "step": {"t": step_t, "residual_requested": requested, "offset": np.cumsum(requested[:, :3], axis=0)},
             "state": {"t": state_t, "joints": joints, "ee_pose": ee_pose},
             "command": {"t": state_t, "human": joints}})
         self.assertEqual(len(moves), 36)
@@ -91,7 +102,7 @@ class ReportTests(unittest.TestCase):
         path = np.cumsum(steps, axis=0)
         self.assertEqual(times[0], STILL_S)
         self.assertLessEqual(np.linalg.norm(path, axis=1).max(), 0.0251)
-        self.assertGreaterEqual(path.min(), -1e-12)    # Never below or behind the start
+        self.assertLessEqual(path.max(), 1e-12)        # Away from the fingers and the object, never towards
         np.testing.assert_allclose(path[-1], 0, atol=1e-12)
 
 

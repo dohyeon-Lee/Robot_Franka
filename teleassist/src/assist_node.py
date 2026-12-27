@@ -1,4 +1,4 @@
-"""ROS node between GELLO and the robot: forwards q_gello + b and logs every signal.
+"""ROS node between GELLO and the robot: adds the accumulated residual and logs every signal.
 
 GELLO messages are forwarded as soon as they arrive. The residual is applied on a
 separate fixed-rate timer, so a slow or missing policy never delays the human.
@@ -17,41 +17,46 @@ import yaml
 
 import paths  # noqa: F401
 from joint_transport import joint_qos
+from gripper import Gripper
 from kinematics import FrankaArm
-from observation import OBSERVATION_TOPIC, pack
-from residual import ResidualOffset
+from observation import (ACTION_FIELDS, ACTION_TOPIC, HUMAN, OBSERVATION_TOPIC, POLICY, largest_step, pack,
+                         unpack)
+from residual import HandOffset, rotation_vector
 
 GELLO_TOPIC = "/gello/joint_command"          # 7 joints + gripper, from the human
 COMMAND_TOPIC = "/teleassist/joint_command"   # 7 joints + gripper, to the robot
-RESIDUAL_TOPIC = "/teleassist/residual"       # dx, dy, dz in metres, from the policy
 MAX_STATE_AGE_S = 0.5
+MAX_COMMAND_GAP_S = 0.1                       # After a pause of GELLO the residual does not catch up at once
+NO_ACTION = np.zeros(sum(ACTION_FIELDS.values()))
 
 
 class AssistNode(Node):
     def __init__(self, config, joint_profile, log_file):
         super().__init__("teleassist")
         self.arm = FrankaArm()
-        self.offset = ResidualOffset(
-            self.arm,
-            max_step_m=config["residual"]["max_step_mm"] / 1000,
-            max_offset_m=config["residual"]["max_offset_mm"] / 1000,
-        )
+        max_step, workspace = largest_step(config), config["residual"]["workspace_m"]
+        self.offset = HandOffset(self.arm, max_step[0], max_step[3], [workspace[axis] for axis in "xyz"])
+        self.gripper = Gripper()
         self.log_file = log_file
         self.following = False
         self.gello = None             # Latest human command (8)
-        self.previous_gello = None    # Human command at the previous control step
+        self.gello_time = -np.inf
+        self.sent = None              # Latest command to the robot (8)
+        self.previous = None          # GELLO and commanded hand pose at the previous control step
         self.joints = None            # Latest measured joints + gripper (8)
         self.ee_pose = None           # Latest measured x, y, z, rx, ry, rz
         self.state_time = -np.inf
-        self.residual = np.zeros(3)
-        self.residual_received = False
+        self.action = NO_ACTION       # Latest answer of the policy, used once
+        self.action_received = False
+        self.pull = False             # Trigger pulled since the previous control step
+        self.changed_by = 0
         self.step = 0                 # Control steps since following started
 
         qos = joint_qos(joint_profile)
         self.command_pub = self.create_publisher(Float64MultiArray, COMMAND_TOPIC, qos)
         self.observation_pub = self.create_publisher(Float64MultiArray, OBSERVATION_TOPIC, 1)
         self.create_subscription(Float64MultiArray, GELLO_TOPIC, self.on_gello, qos)
-        self.create_subscription(Float64MultiArray, RESIDUAL_TOPIC, self.on_residual, 1)
+        self.create_subscription(Float64MultiArray, ACTION_TOPIC, self.on_action, 1)
         self.create_subscription(Float64MultiArray, "/droid_ros/joint_positions", self.on_joints, 10)
         self.create_subscription(Float64MultiArray, "/droid_ros/cartesian_position", self.on_ee_pose, 10)
         self.create_subscription(Float64MultiArray, "/droid_ros/applied_action", self.on_applied, 10)
@@ -65,21 +70,21 @@ class AssistNode(Node):
         if gello.shape != (8,) or not np.isfinite(gello).all():
             self.get_logger().error("Ignored an invalid GELLO command")
             return
-        self.gello = gello
-        command = self.command()
-        self.command_pub.publish(Float64MultiArray(data=command.tolist()))
-        self.log("command", human=gello, command=command)
+        now = time.monotonic()
+        seconds = min(now - self.gello_time, MAX_COMMAND_GAP_S)
+        self.gello, self.gello_time = gello, now
+        if self.gripper.pulled(gello[7]) and self.following:
+            self.pull = True
+            if self.gripper.human_toggle():
+                self.changed_by = HUMAN
+        self.sent = np.append(self.offset.command(gello[:7], seconds), float(self.gripper.closed))
+        self.command_pub.publish(Float64MultiArray(data=self.sent.tolist()))
+        self.log("command", human=gello, command=self.sent)
 
-    def command(self):
-        return np.append(self.offset.command(self.gello[:7]), self.gello[7])
-
-    def on_residual(self, msg):
-        if not self.following:
-            return
-        residual = np.array(msg.data)
-        if residual.shape == (3,) and np.isfinite(residual).all():
-            self.residual = residual
-            self.residual_received = True
+    def on_action(self, msg):
+        action = np.array(msg.data)
+        if self.following and action.shape == NO_ACTION.shape and np.isfinite(action).all():
+            self.action, self.action_received = action, True
 
     def on_joints(self, msg):
         self.joints = np.array(msg.data)
@@ -95,46 +100,68 @@ class AssistNode(Node):
         self.log("applied", action=np.array(msg.data))
 
     def on_following(self, msg):
-        # A request belongs only to the active following session. Otherwise an
-        # OFF-time request can survive until the first timer tick after ON.
+        # An answer belongs only to the active following session. Otherwise an
+        # OFF-time answer can survive until the first timer tick after ON.
         if msg.data != self.following:
-            self.residual = np.zeros(3)
+            self.action = NO_ACTION
         self.following = msg.data
         if not self.following:
             self.offset.reset()
-            self.previous_gello = None
+            self.gripper.reset()
+            self.previous = None
 
     # --- Fixed-rate residual ---
 
     def control_step(self):
-        requested, self.residual = self.residual, np.zeros(3)   # Use each residual once.
-        received, self.residual_received = self.residual_received, False
+        action, self.action = unpack(self.action, ACTION_FIELDS), NO_ACTION    # Use each answer once
+        received, self.action_received = self.action_received, False
+        pull, self.pull = self.pull, False
+        changed_by, self.changed_by = self.changed_by, 0
         state_is_fresh = time.monotonic() - self.state_time <= MAX_STATE_AGE_S
-        if not self.following or self.gello is None or not state_is_fresh:
-            self.previous_gello = None
+        if not self.following or self.sent is None or not state_is_fresh:
+            self.previous = None
             self.step = 0
             return
 
-        jacobian = self.arm.jacobian(self.joints[:7], self.ee_pose[:3])
-        applied = self.offset.step(requested, jacobian)
-        human_motion = np.zeros(3)
-        if self.previous_gello is not None:
-            human_motion = jacobian[:3] @ (self.gello[:7] - self.previous_gello[:7])
-            self.log("step", step=np.array(self.step), human_motion=human_motion, gripper=self.gello[7:],
-                     residual_received=np.array(received), residual_requested=requested,
-                     residual=applied, b=self.offset.b, offset=self.offset.displacement)
-        self.previous_gello = self.gello
+        requested = action["residual"] + action["noise"]
+        residual = self.offset.step(requested, self.gello[:7])
+        if self.gripper.policy_step(action["gripper"][0]) and not changed_by:
+            changed_by = POLICY
+
+        # All motions are measured from the hand pose that was commanded at the previous step.
+        gello_hand, target = self.arm.hand(self.gello[:7]), self.offset.target(self.gello[:7])
+        previous_hand, previous_target = self.previous or (gello_hand, target)
+        self.previous = gello_hand, target
+        values = dict(
+            offset=self.offset.position, turn=rotation_vector(self.offset.turn),
+            human=motion(previous_hand, gello_hand, previous_target[1]), pull=np.array(float(pull)),
+            residual=residual, noise=action["noise"] * applied_share(residual, requested),
+            total=motion(previous_target, target, previous_target[1]),
+            closed=np.array(float(self.gripper.closed)), changed_by=np.array(changed_by))
+        self.log("step", step=np.array(self.step), residual_received=np.array(received),
+                 residual_requested=requested, b=self.offset.b, **values)
 
         # The policy answers this with the residual for the next control step.
         self.observation_pub.publish(Float64MultiArray(data=pack(
-            step=self.step, joints=self.joints, command=self.command(), ee_pose=self.ee_pose,
-            offset=self.offset.displacement, human_motion=human_motion, residual=applied)))
+            step=self.step, joints=self.joints, command=self.sent, ee_pose=self.ee_pose, **values)))
         self.step += 1
 
     def log(self, kind, **values):
         record = {"kind": kind, "t": time.monotonic()}
         record.update({name: value.tolist() for name, value in values.items()})
         self.log_file.write(json.dumps(record) + "\n")
+
+
+def motion(before, after, frame):
+    """Hand motion between two (position, rotation) poses, expressed in `frame`."""
+    return np.concatenate([frame.T @ (after[0] - before[0]), frame.T @ rotation_vector(after[1] @ before[1].T)])
+
+
+def applied_share(applied, requested):
+    """How much of the requested translation and rotation was applied: 1 unless it was limited."""
+    share = [min(1.0, np.linalg.norm(applied[part]) / max(np.linalg.norm(requested[part]), 1e-12))
+             for part in (slice(0, 3), slice(3, 6))]
+    return np.repeat(share, 3)
 
 
 def main():

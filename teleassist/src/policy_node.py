@@ -16,24 +16,24 @@ from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Float64MultiArray
 import yaml
 
-from experience import ExperienceWriter
+from experience import ROW, ExperienceWriter
 from kinematics import FrankaArm
-from observation import OBSERVATION_TOPIC, STATE_SIZE, StateHistory, unpack
+from observation import (ACTION_FIELDS, ACTION_TOPIC, OBSERVATION_TOPIC, STATE_SIZE, StateHistory, largest_step,
+                         pack, unpack)
 from policy import ExplorationNoise, Policy, choose_device
 from vision import IMAGE_SIZE, grey_image
 
 IMAGE_TOPIC = "/droid_ros/camera/wrist_left/image_raw/compressed"
-RESIDUAL_TOPIC = "/teleassist/residual"
 MAX_IMAGE_AGE_S = 0.3
 
 
 class PolicyNode(Node):
     def __init__(self, config, policy, log_file, experience=None):
         super().__init__("teleassist_policy")
-        max_step_m = config["residual"]["max_step_mm"] / 1000
+        max_step = largest_step(config)
         self.policy = policy
-        self.noise = ExplorationNoise(config["policy"]["noise_mm"] / 1000, max_step_m)
-        self.history = StateHistory(FrankaArm())
+        self.noise = ExplorationNoise(config["policy"]["noise_mm"], max_step)
+        self.history = StateHistory(FrankaArm(), max_step)
         self.log_file = log_file
         self.experience = experience    # Only when learning
         self.previous_step = -1
@@ -41,7 +41,7 @@ class PolicyNode(Node):
         self.image_time = -np.inf
 
         latest_only = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
-        self.residual_pub = self.create_publisher(Float64MultiArray, RESIDUAL_TOPIC, 1)
+        self.action_pub = self.create_publisher(Float64MultiArray, ACTION_TOPIC, 1)
         self.create_subscription(CompressedImage, IMAGE_TOPIC, self.on_image, latest_only)
         self.create_subscription(Float64MultiArray, OBSERVATION_TOPIC, self.on_observation, 1)
 
@@ -64,16 +64,16 @@ class PolicyNode(Node):
 
         output, feature = self.policy(grey_image(self.jpeg), state)
         noise = self.noise.step()
-        self.residual_pub.publish(Float64MultiArray(data=(output + noise).tolist()))
+        self.action_pub.publish(Float64MultiArray(data=pack(
+            ACTION_FIELDS, residual=output[:6], gripper=output[6], noise=noise)))
         self.log(start, observation, image_age_ms=image_age * 1000,
                  compute_ms=(time.monotonic() - start) * 1000,
                  updates=self.policy.updates, output=output.tolist(), noise=noise.tolist())
 
         # After the answer, so that neither of these delays the residual.
         if self.experience is not None:
-            self.experience.add(self.jpeg, step=observation["step"][0], feature=feature, state=state,
-                                human_motion=observation["human_motion"], gripper=observation["command"][7],
-                                residual=observation["residual"])
+            seen = {name: observation[name] for name in ROW.names if name in observation}
+            self.experience.add(self.jpeg, **seen, feature=feature, state=state)
         self.policy.reload()
 
     def log(self, start, observation, **values):
@@ -114,7 +114,7 @@ def main():
         trained = f"학습 {policy.updates}회" if policy.updates else "학습 전이라 출력 0"
         noise_mm = config["policy"]["noise_mm"]
         notice.write_text(f"policy 준비 완료 ({policy.device}, {compute_ms:.0f} ms) · {trained} · "
-                          + (f"노이즈 {noise_mm:g} mm, 로봇이 스스로 흔들립니다" if noise_mm else "노이즈 없음"))
+                          + (f"노이즈 {noise_mm:g} mm, 로봇이 스스로 흔들림" if noise_mm else "노이즈 없음"))
         try:
             rclpy.spin(node)
         except (KeyboardInterrupt, ExternalShutdownException):

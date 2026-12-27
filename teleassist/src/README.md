@@ -1,8 +1,8 @@
 # teleassist
 
-GELLO teleop 중간에서 `q_cmd = q_gello + b`를 로봇에 보냅니다. 설계는 [DESIGN.md](../DESIGN.md)에 있습니다.
+GELLO teleop 중간에서 policy가 손(집게 패드 중심)을 조금씩 옮기고 돌리며, 그리퍼도 여닫을 수 있습니다. 설계는 [DESIGN.md](../DESIGN.md)에 있습니다.
 
-손목 영상을 보는 policy가 `b`를 움직이며, 조종하는 동안 온라인 RL로 학습합니다. 학습 전에는 출력이 0입니다.
+policy는 손목 영상과 최근 움직임을 보고, **사람과 policy가 함께 실제로 한 움직임을 모방**하도록 조종 중에 학습합니다. 학습 전에는 출력이 0입니다. RL 코드도 있지만 기본으로 꺼져 있습니다(`learning.rl`).
 
 ## 실행
 
@@ -15,51 +15,76 @@ cd /home/rllab2/dohyeon/Robot_Franka/teleassist
 ./run.sh probe    # 위와 같고, 추종 중 residual을 자동으로 보내 반응을 측정
 ./run.sh policy   # 위와 같고, policy를 함께 실행. 학습하지 않음
 ./run.sh learn    # 위와 같고, 조종하면서 학습
-./run.sh simulate # 로봇 없이 가상의 사람으로 학습 코드 검사
 ./run.sh report   # 최근 세션의 측정 결과를 다시 계산
 ```
 
+가상의 사람으로 학습 방식을 비교하는 시뮬레이션은 [`sim/`](../sim/README.md)에 있습니다.
+
 정상 종료하면 측정 결과가 화면에 나오고 `teleassist/reports/<세션>.txt`에 저장됩니다. 이 폴더는 git에 포함되므로 push하면 다른 곳에서도 볼 수 있습니다. 원본 기록(`datasets/`)은 포함되지 않습니다.
 
-### residual 반응 측정 (`./run.sh probe`)
+## 그리퍼 (방아쇠)
 
-record로 추종을 시작한 뒤 **78초 동안 GELLO를 가만히 들고 있으면** 됩니다. 처음 10초는 손떨림을 재고, 이후 로봇이 앞뒤·좌우·위아래로 1, 3, 5 mm씩 1회와 5회 연속으로 움직였다가 돌아옵니다. 시작 위치에서 최대 25 mm 벗어나며, 첫 이동은 앞·왼쪽·위 방향입니다. 언제든 record로 멈출 수 있습니다.
+GELLO 방아쇠는 **끝까지 당길 때마다 그리퍼를 반대로** 바꿉니다(열림 ↔ 닫힘). 반쯤 당기는 것은 아무 뜻이 없습니다.
 
-리포트에는 보낸 거리와 실제로 움직인 거리가 나옵니다. 손이 움직인 만큼은 빼고 계산하며, 손이 2 mm 넘게 움직인 동작은 제외합니다. 원본 신호도 `reports/<세션>.jsonl.gz`로 저장됩니다.
+- 다시 바꾸려면 방아쇠를 완전히 놓았다가 다시 끝까지 당깁니다.
+- policy가 그리퍼를 바꿨는데 틀렸으면 한 번 당겨 되돌리면 됩니다. 2초 안에 되돌리면 그 구간은 "틀린 판단"으로 학습합니다.
+- 사람이 바꾼 뒤에는 policy가 한 번 사람과 같은 판단을 해야 다시 바꿀 수 있습니다. policy가 바꾼 직후(0.27초) 당김은 같은 의도로 보고 무시합니다.
+- 추종을 멈추면 그리퍼는 열림으로 돌아갑니다.
 
-### policy 실행 (`./run.sh policy`)
+## policy 입출력
 
-assist 노드가 매 step(15 Hz) 로봇 상태를 보내면 policy가 residual로 답하고, 그 값은 다음 step에 적용됩니다.
-손목 영상이 0.3초 넘게 끊기면 residual을 보내지 않습니다. 사람의 명령은 policy를 기다리지 않습니다.
+assist 노드가 매 step(15 Hz) 상태를 보내면 policy가 답하고, 그 값은 다음 step에 적용됩니다.
+손목 영상이 0.3초 넘게 끊기면 답하지 않습니다. 사람의 명령은 policy를 기다리지 않습니다.
 
-| policy 입력 | 크기 |
+| 출력 | 한도 |
+|---|---|
+| 손 기준 이동 3 | step당 `max_step_mm`(길이 기준) |
+| 손 기준 회전 3 (회전 벡터, 패드 중심 기준) | step당 `max_step_deg` |
+| 그리퍼 1 | 1 닫기, -1 열기, 크기 0.3 미만은 의견 없음. 3 step 연속 원해야 바꿈 |
+
+| 입력 | 크기 |
 |---|---|
 | 손목 왼쪽 영상 → 흑백 224×224 → 고정 ResNet-18 | 512 |
-| 최근 5 step의 관절각, gripper, 최종 명령 − 측정 관절각, gripper 명령 | 80 |
-| 현재 EE 위치와 자세 | 9 |
+| 측정 관절각·그리퍼, 명령 − 측정 관절각 | 15 |
+| 손 위치와 자세 | 9 |
+| 최근 2초의 실제 움직임(사람 + policy)과 그리퍼 상태. 0.33초까지는 step마다, 그 뒤는 평균 | 56 |
 
-`b`는 넣지 않습니다. 실제 적용된 residual로 학습하므로 한도에 막힌 것은 데이터에 이미 나타나고, 시뮬레이션에서도 차이가 없었습니다.
+**사람이 한 부분은 입력에 따로 넣지 않습니다.** 나중에 policy를 떼어 VLA나 다른 상위 제어기 아래에 붙일 때 그쪽에는 "사람 신호"가 없기 때문입니다. 시뮬레이션에서도 넣지 않는 쪽이 같거나 나았습니다. 사람의 움직임은 데이터에 기록만 합니다.
 
-`config.yaml`의 `policy.noise_mm`을 0보다 크게 하면 **로봇이 스스로 흔들립니다.** 원점 근처의 임의의 점으로 3~8 step 동안 이동하고 새 점을 뽑습니다. 축마다 표준편차가 `noise_mm`인 가우시안으로 점을 뽑습니다. 매번 방향을 바꾸면 마찰에 묻히고, 이동을 계속 더하기만 하면 `b`가 금방 한도에 닿기 때문입니다.
+누적 거리에는 한도가 없습니다. 대신 policy는 손을 `workspace_m` 밖으로 데려갈 수 없고, 관절 한계나 도달할 수 없는 자세가 되면 그 step은 적용하지 않습니다. 사람은 제한하지 않습니다.
 
-화면 아래의 `보정 누적`은 GELLO 자세에서 벗어난 거리입니다. 너무 커지면 record로 멈추면 됩니다. HOME으로 돌아가며 0이 됩니다.
+## 단계별 확인
 
-### 학습 (`./run.sh learn`)
+### 1. 조종감과 안전 경계 (`./run.sh`, `./run.sh probe`)
 
-조종하는 동안 학습합니다. `policy`와 같지만 learner 프로세스가 함께 돌며 2초마다 새 가중치를 policy에 넘깁니다. **학습이 시작되면 로봇이 policy의 판단으로도 움직입니다.** 한 step 최대 5 mm, 누적 최대 `max_offset_mm`입니다.
+학습 없이 방아쇠 조작과 조종감을 먼저 확인합니다. `./run.sh`는 policy 없이 사람 명령만 보내며, 회전 중심(패드 중심)과 IK를 거친 명령이 GELLO를 그대로 따라가는지 볼 수 있습니다.
+
+`probe`는 record로 추종을 시작한 뒤 **78초 동안 GELLO를 가만히 들고 있으면** 됩니다. 처음 10초는 손떨림을 재고, 이후 로봇이 손 기준 세 축으로 1, 3, 5 mm씩 1회와 5회 연속으로 움직였다가 돌아옵니다. 첫 이동은 손가락 반대쪽(손이 아래를 보면 위)이며, 손가락 쪽으로는 움직이지 않습니다. 시작 위치에서 최대 25 mm 벗어나며 언제든 record로 멈출 수 있습니다.
+
+리포트에는 보낸 거리와 실제로 움직인 거리가 나옵니다. 손이 움직인 만큼은 빼고 계산하며, 손이 2 mm 넘게 움직인 동작은 제외합니다.
+
+### 2. policy 실행 (`./run.sh policy`)
+
+`config.yaml`의 `policy.noise_mm`을 0보다 크게 하면 **로봇이 스스로 흔들림**: 원점 근처의 임의의 점으로 3~8 step 동안 이동하고 새 점을 뽑습니다. 회전은 1 mm마다 0.4도입니다. 매번 방향을 바꾸면 마찰에 묻히고, 이동을 계속 더하기만 하면 멀리 밀려나기 때문입니다.
+
+화면 아래에 GELLO 자세에서 벗어난 거리·각도와 그리퍼 상태(누가 바꿨는지)가 나옵니다. 너무 벗어나면 record로 멈추면 됩니다. HOME으로 돌아가며 0이 됩니다.
+
+### 3. 학습 (`./run.sh learn`)
+
+조종하는 동안 학습합니다. `policy`와 같지만 learner 프로세스가 함께 돌며 2초마다 새 가중치를 policy에 넘깁니다. **학습이 시작되면 로봇이 policy의 판단으로도 움직이고 그리퍼를 여닫습니다.**
 
 | 화면 표시 | 뜻 |
 |---|---|
 | 데이터 모으는 중 | 조종 약 70초(1000 step)까지. residual은 노이즈뿐 |
-| critic 준비 중 | 평가 모델만 학습. residual은 노이즈뿐 |
+| critic 준비 중 | `rl: true`일 때만. 평가 모델만 학습 |
 | 학습 중 | policy가 바뀌기 시작 |
 
+- 모방 정답: 관측 직후 3 step 동안 실제로 한 움직임(사람 + policy, 탐색 노이즈 제외)의 평균과, 3 step 뒤의 그리퍼 상태입니다.
+- 사람이 거의 손을 대지 않아도 되는 곳에서는 policy가 자기 움직임을 그대로 배우므로, 사람은 틀린 곳만 고쳐 주면 됩니다.
 - 이상하게 움직이면 record로 멈추면 됩니다. HOME으로 돌아가며 보정은 0이 되고, 그때까지의 데이터는 남습니다.
 - 종료해도 `learning.name`이 같으면 다음 실행에서 이어서 학습합니다. 처음부터 하려면 이름을 바꿉니다.
-- `residual` 한도는 한 학습 안에서 고정입니다. 바꾸면 실행되지 않으므로 이름도 바꿉니다.
+- `max_step_mm`, `max_step_deg`는 한 학습 안에서 고정입니다. 바꾸면 실행되지 않으므로 이름도 바꿉니다.
 - 배운 policy만 써 보려면 `noise_mm: 0`으로 `./run.sh policy`를 실행합니다.
-
-학습 코드만 로봇 없이 검사하려면 `./run.sh simulate`를 실행합니다. 가상의 사람이 임의의 목표로 움직이며, `목표당 시간`이 3.1초에서 2.2~2.4초로 줄어야 정상입니다(정답을 아는 residual이 2.2초).
 
 ### 일반 측정
 
@@ -71,7 +96,7 @@ assist 노드가 매 step(15 Hz) 로봇 상태를 보내면 policy가 residual�
 |---|---|
 | 시작 대기, 모든 관절이 초록(0.2 rad 이내) | 추종 시작 |
 | 시작 대기, 빨간 관절 있음 | 시작하지 않음. GELLO를 맞춘 뒤 다시 누름 |
-| 추종 중 | 추종 정지 → `b` 초기화 → HOME 복귀 |
+| 추종 중 | 추종 정지 → 보정·그리퍼 초기화 → HOME 복귀 |
 | HOME 이동 중 | 무시 |
 
 `collect_data`의 흐름에서 녹화와 저장만 뺀 것이며, success/failed 버튼은 쓰지 않습니다.
@@ -83,29 +108,29 @@ assist 노드가 매 step(15 Hz) 로봇 상태를 보내면 policy가 residual�
 | `launch.py` | 기존 HOME·GELLO·Franka 실행 흐름에 assist 노드를 끼워 실행 |
 | `teleop_flow.py` | record 버튼, 자세 확인, HOME 복귀. 수집기의 `EpisodeFlow`를 재사용 |
 | `ui.py` | 카메라와 상태 화면. 종료 요청 외에는 표시만 함 |
-| `assist_node.py` | GELLO 명령 전달, 고정 주기 residual 적용, 기록 |
+| `assist_node.py` | GELLO 명령 전달, 고정 주기 residual·그리퍼 적용, 기록 |
 | `paths.py` | 폴더 위치, 기존 모듈 import 경로 |
-| `residual.py` | residual 합(EE 거리)을 유지하는 `b` 계산, 크기와 관절 한계 제한 |
-| `kinematics.py` | Franka FK와 Jacobian |
-| `policy_node.py` | 매 step policy를 실행해 residual 발행 |
+| `residual.py` | 손 기준 누적 이동·회전, 작업 공간 제한, GELLO 관절에서 출발하는 IK |
+| `gripper.py` | 방아쇠와 policy의 그리퍼 판단 규칙 |
+| `kinematics.py` | Franka FK, Jacobian, 패드 중심 위치 |
+| `policy_node.py` | 매 step policy를 실행해 residual·그리퍼 발행 |
 | `policy.py` | actor와 탐색 노이즈 |
-| `observation.py` | policy가 받는 상태 메시지와 최근 5 step 기록 |
+| `observation.py` | step 메시지 형식과 policy 상태(최근 2초 움직임) |
 | `vision.py` | 손목 영상 전처리와 ResNet-18 |
-| `experience.py` | step마다 특징, 상태, 사람 움직임, residual을 파일에 저장 |
-| `reward.py` | 조종 시간과 반대 방향 감점 |
-| `replay.py` | 학습 데이터 버퍼 |
-| `sac.py` | critic과 SAC 업데이트 |
+| `experience.py` | step마다 특징, 상태, 사람·policy 움직임, 그리퍼를 파일에 저장 |
+| `reward.py` | 조종 시간과 반대 방향 감점(RL용, 모방만일 때는 기록용) |
+| `replay.py` | 학습 데이터 버퍼, 모방 정답 |
+| `training.py` | 모방 학습, 켜면 critic과 SAC |
 | `learner.py` | 새 데이터를 읽어 학습하고 가중치를 저장하는 프로세스 |
-| `simulate.py` | 가상의 사람으로 학습 코드 검사 |
 | `probe.py` | residual 반응 실험의 순서와 발행 |
-| `report.py` | 수신 주기, 손떨림, 지연, 추종 오차 계산 |
+| `report.py` | 수신 주기, 손떨림, 지연, 추종 오차, 조종 시간, 그리퍼 변경 계산 |
 
 각 프로세스의 로그는 세션 폴더의 `assist_node.log`, `policy_node.log`, `teleop_flow.log`, `learner.log`, `ui.log`에 남습니다.
 assist 노드가 멈추면 로봇은 마지막 목표에서 정지하고 실행기가 종료 절차를 시작합니다.
 
 ## residual 입력
 
-`/teleassist/residual`에 로봇 base 기준 `[dx, dy, dz]`(m)를 보냅니다. 한 메시지는 한 번만 적용합니다.
+`/teleassist/residual`에 숫자 13개를 보냅니다: 손 기준 이동 3(m), 회전 벡터 3(rad), 그리퍼 1, 그중 탐색 노이즈였던 이동·회전 6. 한 메시지는 한 번만 적용합니다.
 추종이 꺼져 있거나 로봇 상태가 0.5초 넘게 오래되면 적용하지 않습니다.
 
 ## 기록
@@ -117,7 +142,7 @@ assist 노드가 멈추면 로봇은 마지막 목표에서 정지하고 실행�
 | `command` | 사람 명령 `human`, 로봇으로 보낸 명령 `command` |
 | `applied` | 시작 ramp까지 거쳐 실제 실행된 `action` |
 | `state` | 측정 관절각 `joints`, EE 자세 `ee_pose` |
-| `step` | 사람의 EE 이동량 `human_motion`, residual 요청값과 적용값, `b`와 그 EE 거리 `offset` |
+| `step` | 손 기준 사람 움직임 `human`, 방아쇠 `pull`, residual 요청값과 적용값, 노이즈, 합 `total`, 누적 `offset`·`turn`, 그리퍼 `closed`·`changed_by` |
 
 `policy.jsonl`에는 step마다 policy 출력, 노이즈, 계산 시간, 영상 지연을 저장합니다.
 `probe`, `policy`, `learn` 실행은 신호를 압축해(`learn`은 `step`과 학습 상태만) `reports/`에도 저장합니다.

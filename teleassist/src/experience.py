@@ -4,16 +4,15 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from observation import STATE_SIZE
+from observation import FIELDS, STATE_SIZE
 
 FEATURE_SIZE = 512
 ROW = np.dtype([
     ("step", np.float32),                      # A jump means that the steps are not consecutive
     ("feature", np.float32, FEATURE_SIZE),     # Frozen image feature
     ("state", np.float32, STATE_SIZE),
-    ("human_motion", np.float32, 3),           # Metres, since the previous step
-    ("gripper", np.float32),                   # Human gripper command: 0, 0.5 or 1
-    ("residual", np.float32, 3),               # Metres, really applied at this step
+    *((name, np.float32, FIELDS[name]) for name in ("human", "residual", "noise", "total")),
+    *((name, np.float32) for name in ("pull", "closed", "changed_by")),
 ])
 FILE_NAME = "experience.f32"
 
@@ -30,7 +29,7 @@ class ExperienceWriter:
     def add(self, jpeg, **values):
         row = np.zeros((), ROW)
         for name in ROW.names:
-            row[name] = values[name]
+            row[name] = np.reshape(values[name], row[name].shape)
         (self.images / f"{self.count:06d}.jpg").write_bytes(jpeg)
         self.file.write(row.tobytes())
         self.count += 1

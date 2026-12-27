@@ -2,19 +2,25 @@
 
 control_hz: 15.0          # residual 적용·기록 주기. Franka 노드의 control_hz와 같게 유지
 
-residual:
+residual:                 # 누적 거리에는 한도가 없음
   max_step_mm: 5.0        # 한 step에 움직일 수 있는 최대 거리
-  max_offset_mm: 50.0     # GELLO 자세에서 벗어날 수 있는 누적 거리 상한. 자주 닿으면 50까지
+  max_step_deg: 2.0       # 한 step에 돌 수 있는 최대 각도
+  workspace_m:            # residual이 집게 중심을 데려갈 수 있는 범위(로봇 base 기준). 사람은 제한하지 않음
+    x: [0.30, 0.75]
+    y: [-0.35, 0.25]
+    z: [0.05, 0.50]       # 아래쪽 값은 손가락 끝이 테이블에 닿지 않게 설정
 
 policy:                   # ./run.sh policy, learn 에서 사용
-  noise_mm: 5.0           # 탐색 노이즈로 흔드는 거리(축마다 표준편차). 0이면 끔, 첫 시도는 5
+  noise_mm: 2.0           # 탐색 노이즈로 흔드는 거리(축마다 표준편차). 회전은 1 mm마다 0.4도. 0이면 끔
 
-reward:
-  moving_mm: 1.5          # 사람이 한 step에 이보다 크게 움직이면 "조종 중"으로 보고 감점
-  opposition_weight: 0.5  # 사람이 residual을 되돌렸을 때의 감점 크기
+reward:                   # 사람이 한 step에 이보다 크게 움직이면 "조종 중"으로 봄
+  moving_mm: 1.5
+  moving_deg: 0.5
+  opposition_weight: 0.5  # RL에서 사람이 residual을 되돌렸을 때의 감점 크기
 
 learning:
-  name: first             # 같은 이름이면 이어서 학습, 새 이름이면 처음부터
+  name: cup_imitation     # 같은 이름이면 이어서 학습, 새 이름이면 처음부터
+  rl: false               # false: 모방만, true: 모방 + RL
   folder: ../datasets/teleassist_learning
 
 session_root: ../datasets/teleassist   # 실행할 때마다 날짜 폴더 생성

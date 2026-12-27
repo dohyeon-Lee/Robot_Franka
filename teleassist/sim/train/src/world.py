@@ -87,11 +87,34 @@ class Human:
         return motion, pull
 
 
+class Planner:
+    """Stands in for a VLA above the residual, for evaluation only.
+
+    Every `every` steps it gives the right motion towards the goal for one step and asks for the
+    right gripper, whatever the residual is doing; in between it gives nothing. every 0: never.
+    """
+
+    def __init__(self, every):
+        self.every, self.trust = every, 1.0
+
+    def reset(self):
+        pass
+
+    def act(self, world):
+        if not self.every or world.count % self.every:
+            return np.zeros(6), False
+        position, matrix = world.position, world.matrix
+        goal_position, goal_matrix = world.goal(position)
+        motion = np.concatenate([limit(0.2 * (goal_position - position), 0.006),
+                                 limit(0.2 * rotation_vector(goal_matrix @ matrix.T), np.radians(2.5))])
+        return motion, world.closed != world.should_close(position, matrix)
+
+
 class World:
-    def __init__(self, max_offset="none", seed=0, trust=0.0):
+    def __init__(self, seed=0, trust=0.0, every=None):
+        """every: None for the scripted human, or n for a Planner every n steps (0: no planner)."""
         self.random = np.random.default_rng(seed)
-        self.max_offset = None if max_offset == "none" else (max_offset[0], np.radians(max_offset[1]))
-        self.human = Human(self.random, trust)
+        self.human = Human(self.random, trust) if every is None else Planner(every)
         self.projection = np.random.default_rng(123).normal(size=(FEATURE_SIZE, 11)) * 0.7    # The "camera"
         self.done = 0
         self.reset()
@@ -182,9 +205,6 @@ class World:
         offset, offset_rotation = self.offset, self.offset_rotation
         wanted = offset + matrix @ residual[:3]
         turned = offset_rotation @ rotation(residual[3:])
-        if self.max_offset:
-            wanted = limit(wanted, self.max_offset[0])
-            turned = rotation(limit(rotation_vector(turned), self.max_offset[1]))
         # The residual never leaves the box; the human is not limited by it.
         hand = self.gello[0]
         low, high = np.minimum(BOX[0], hand + offset), np.maximum(BOX[1], hand + offset)
@@ -218,10 +238,3 @@ class World:
             to_hand @ rotation_vector(self.grasp @ self.matrix.T) / 0.3,
             to_hand @ (self.plate - self.position) / 0.1, [float(self.held), self.opening]])
         return np.tanh(self.projection @ seen / 2) + self.random.normal(0, 0.02, FEATURE_SIZE)
-
-    def proprio(self):
-        """Measured pose, how far it lags behind the command, and the fingers."""
-        position, matrix = self.target()
-        lag = np.concatenate([self.matrix.T @ (position - self.position) / 0.01,
-                              self.matrix.T @ rotation_vector(matrix @ self.matrix.T) / 0.1])
-        return np.concatenate([self.position / 0.2, self.matrix[:, :2].ravel(), lag, [self.opening]])

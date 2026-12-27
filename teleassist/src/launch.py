@@ -21,17 +21,22 @@ UI_PYTHON = "/usr/bin/python3"    # System Tk supports Korean fonts (same as col
 
 def load_config(path):
     config = yaml.safe_load(path.read_text())
-    residual = config["residual"]
+    residual, reward, learning = config["residual"], config["reward"], config["learning"]
     for name, value in [("control_hz", config["control_hz"]),
                         ("residual.max_step_mm", residual["max_step_mm"]),
-                        ("residual.max_offset_mm", residual["max_offset_mm"])]:
+                        ("residual.max_step_deg", residual["max_step_deg"]),
+                        ("reward.moving_mm", reward["moving_mm"]),
+                        ("reward.moving_deg", reward["moving_deg"])]:
         if not math.isfinite(value) or value <= 0:
             raise ValueError(f"{name}은 0보다 커야 합니다: {value}")
-    if not 0 <= config["policy"]["noise_mm"] <= residual["max_offset_mm"] / 2:
-        raise ValueError("policy.noise_mm은 0 이상, residual.max_offset_mm의 절반 이하여야 합니다.")
-    reward, learning = config["reward"], config["learning"]
-    if reward["moving_mm"] <= 0 or reward["opposition_weight"] < 0:
-        raise ValueError("reward.moving_mm은 0보다 크고 reward.opposition_weight는 0 이상이어야 합니다.")
+    for axis in "xyz":
+        low, high = residual["workspace_m"][axis]
+        if not low < high:
+            raise ValueError(f"residual.workspace_m.{axis}는 [작은 값, 큰 값]이어야 합니다.")
+    if config["policy"]["noise_mm"] < 0 or reward["opposition_weight"] < 0:
+        raise ValueError("policy.noise_mm과 reward.opposition_weight는 0 이상이어야 합니다.")
+    if not isinstance(learning["rl"], bool):
+        raise ValueError("learning.rl은 true 또는 false입니다.")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", str(learning["name"])):
         raise ValueError("learning.name에는 영문, 숫자, _, -만 쓸 수 있습니다.")
     learning["folder"] = str((path.parent / learning["folder"] / str(learning["name"])).resolve())
@@ -146,8 +151,7 @@ def run(config):
     session = Session(config)
     print(f"세션: {session.folder}", flush=True)
     session.show("preparing")
-    session.start("ui.py", "--session", session.folder,
-                  "--max-offset-mm", config["residual"]["max_offset_mm"], python=UI_PYTHON)
+    session.start("ui.py", "--session", session.folder, python=UI_PYTHON)
     try:
         settings = load_teleop_settings(session.folder)
         require_backend(settings)
@@ -171,8 +175,8 @@ def run_tests():
 
 def main():
     parser = argparse.ArgumentParser(description="GELLO teleop + residual policy")
-    parser.add_argument("command", nargs="?", default="run", choices=["run", "probe", "policy", "learn", "simulate", "report", "test"],
-                        help="run: teleop, probe: residual 반응 측정, policy: 학습된 policy만 실행, learn: 조종하면서 학습, simulate: 가상 사람으로 학습 코드 검사, report: 결과 다시 계산, test: 로봇 없이 검사")
+    parser.add_argument("command", nargs="?", default="run", choices=["run", "probe", "policy", "learn", "report", "test"],
+                        help="run: teleop, probe: residual 반응 측정, policy: 학습된 policy만 실행, learn: 조종하면서 학습, report: 결과 다시 계산, test: 로봇 없이 검사")
     parser.add_argument("session", nargs="?", type=Path, help="report할 세션 폴더 (기본: 최근 세션)")
     args = parser.parse_args()
     if args.command == "test":
@@ -180,10 +184,6 @@ def main():
     config = load_config(ROOT / "config.yaml")
     if args.command == "report":
         save_report(args.session or max(Path(config["session_root"]).iterdir()))
-        return 0
-    if args.command == "simulate":
-        import simulate
-        simulate.main(config)
         return 0
     config["mode"] = args.command
     if config["mode"] == "probe":

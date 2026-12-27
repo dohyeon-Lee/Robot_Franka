@@ -18,7 +18,7 @@ from assist_node import AssistNode
 from joint_transport import joint_qos
 
 HOME = [0.0, -0.6283, 0.0, -2.5133, 0.0, 1.8850, 0.0]
-config = dict(control_hz=15.0, residual=dict(max_step_mm=3.0, max_offset_mm=30.0))
+config = dict(control_hz=15.0, residual=dict(max_step_mm=3.0, max_step_deg=2.0, workspace_m=dict(x=[-1, 1], y=[-1, 1], z=[-1, 1])))
 log = io.StringIO()
 rclpy.init()
 node = AssistNode(config, 'best_effort', log)
@@ -49,14 +49,15 @@ def send(seconds, following, residual=None):
                 rclpy.spin_once(item, timeout_sec=0.002)
     return received[-1]
 
-human = HOME + [0.5]
-assert send(1.0, False, [0.003, 0.0, 0.0]) == human    # No residual while following is off
+UP = [0.0, 0.0, -0.003, 0.0, 0.0, 0.0, 0.0] + [0.0] * 6     # Residual, gripper, noise
+human = HOME + [0.0]                                   # A half-closed GELLO trigger leaves the gripper open
+assert send(1.0, False, UP) == human                   # No residual while following is off
 assert send(1.0, True) == human                        # Zero residual is exact pass-through
-moved = send(1.0, True, [0.003, 0.0, 0.0])
-assert moved != human and moved[7] == 0.5, moved
+moved = send(1.0, True, UP)
+assert moved != human and moved[7] == 0.0, moved
 held = send(0.5, True)
-assert held != human                                   # b is remembered
-assert send(0.5, False) == human                       # Following off clears b
+assert held != human                                   # The offset is remembered
+assert send(0.5, False) == human                       # Following off clears it
 kinds = set(json.loads(line)['kind'] for line in log.getvalue().splitlines())
 assert kinds == set(['command', 'state', 'step']), kinds
 """
@@ -76,14 +77,14 @@ from joint_transport import joint_qos
 
 HOME = [0.0, -0.6283, 0.0, -2.5133, 0.0, 1.8850, 0.0]
 JPEG = cv2.imencode('.jpg', np.zeros((72, 128, 3), np.uint8))[1].tobytes()
-config = dict(control_hz=15.0, residual=dict(max_step_mm=5.0, max_offset_mm=30.0), policy=dict(noise_mm=5.0))
+config = dict(control_hz=15.0, residual=dict(max_step_mm=5.0, max_step_deg=2.0, workspace_m=dict(x=[-1, 1], y=[-1, 1], z=[-1, 1])), policy=dict(noise_mm=5.0))
 assist_log, policy_log = io.StringIO(), io.StringIO()
 rclpy.init()
 assist = AssistNode(config, 'best_effort', assist_log)
 class ZeroPolicy:
     updates = 0
     def __call__(self, grey, state):
-        return np.zeros(3), np.ones(512)
+        return np.zeros(7), np.ones(512)
     def reload(self):
         pass
 
@@ -117,7 +118,7 @@ def send(seconds, on, with_image):
     assert received, 'No commands received from /teleassist/joint_command; check discovery and QoS'
     return np.array(received)
 
-human = np.array(HOME + [0.5])
+human = np.array(HOME + [0.0])
 send(0.5, False, True)
 assert not policy_log.getvalue()                          # The policy only runs while following
 time.sleep(0.4)
@@ -132,10 +133,10 @@ steps = [record for record in map(json.loads, assist_log.getvalue().splitlines()
 answered = [step for step in steps if step['residual_received']]
 outputs = [record for record in map(json.loads, policy_log.getvalue().splitlines()) if 'compute_ms' in record]
 assert len(outputs) > 10 and len(answered) >= 0.7 * len(outputs), (len(answered), len(outputs))
-assert max(np.linalg.norm(step['offset']) for step in steps) < 0.0301
+assert max(np.linalg.norm(step['offset']) for step in steps) < 0.03    # Noise stays near zero
 # Every residual that was used is a recent answer of the policy, unchanged.
 for step in answered:
-    recent = [np.add(r['output'], r['noise']) for r in outputs if 0 < step['t'] - r['t'] < 0.5]
+    recent = [np.add(r['output'][:6], r['noise']) for r in outputs if 0 < step['t'] - r['t'] < 0.5]
     assert any(np.allclose(step['residual_requested'], residual) for residual in recent), step
 # The learner sees one row per answer, with the residual applied at that same step.
 rows = read_experience(session / 'experience.f32')
@@ -159,22 +160,24 @@ class AssistNodeTests(unittest.TestCase):
         from assist_node import AssistNode
         from std_msgs.msg import Bool, Float64MultiArray
 
-        node = SimpleNamespace(following=False, residual=np.zeros(3), residual_received=False,
-                               offset=Mock(), previous_gello=None)
-        request = Float64MultiArray(data=[0.003, 0.0, 0.0])
-        AssistNode.on_residual(node, request)
-        np.testing.assert_array_equal(node.residual, np.zeros(3))
+        from observation import ACTION_FIELDS
+        no_action = np.zeros(sum(ACTION_FIELDS.values()))
+        node = SimpleNamespace(following=False, action=no_action, action_received=False,
+                               offset=Mock(), gripper=Mock(), previous=None)
+        request = Float64MultiArray(data=[0.003] + [0.0] * 12)
+        AssistNode.on_action(node, request)
+        np.testing.assert_array_equal(node.action, no_action)
         AssistNode.on_following(node, Bool(data=True))
-        np.testing.assert_array_equal(node.residual, np.zeros(3))
-        AssistNode.on_residual(node, request)
-        np.testing.assert_array_equal(node.residual, request.data)
+        AssistNode.on_action(node, request)
+        np.testing.assert_array_equal(node.action, request.data)
         AssistNode.on_following(node, Bool(data=False))
-        np.testing.assert_array_equal(node.residual, np.zeros(3))
+        np.testing.assert_array_equal(node.action, no_action)
         node.offset.reset.assert_called_once()
+        node.gripper.reset.assert_called_once()
         # Clear even a queued request when a new following session begins.
-        node.residual = np.array(request.data)
+        node.action = np.array(request.data)
         AssistNode.on_following(node, Bool(data=True))
-        np.testing.assert_array_equal(node.residual, np.zeros(3))
+        np.testing.assert_array_equal(node.action, no_action)
 
     @unittest.skipUnless(importlib.util.find_spec("rclpy"), "ROS 2 is not installed here")
     def test_pass_through_residual_hold_and_reset(self):
@@ -192,6 +195,35 @@ class AssistNodeTests(unittest.TestCase):
             result = subprocess.run([sys.executable, "-B", "-c", scenario.format(src=str(SRC))],
                                     env=env, capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class FrameTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("rclpy"), "ROS 2 is not installed here")
+    def test_a_recorded_motion_given_back_as_residual_moves_the_hand_the_same_way(self):
+        """What the policy imitates (recorded motion) must mean the same as what it outputs (residual)."""
+        import numpy as np
+        from assist_node import motion
+        from kinematics import FrankaArm
+        from residual import HandOffset
+
+        arm = FrankaArm()
+        offset = HandOffset(arm, 0.005, np.radians(2), [[-1, 1]] * 3)
+        home = np.array([0.0, -0.6283, 0.0, -2.5133, 0.0, 1.8850, 0.0])
+        for _ in range(10):                                    # Some offset and turn already
+            offset.step(np.array([0.004, -0.002, 0.001, 0.01, 0.02, -0.03]), home)
+        before = offset.target(home)
+        moved = home + 0.2 * np.array([0.02, -0.01, 0.015, 0.01, -0.02, 0.01, 0.03])    # The human moves GELLO
+        human = motion(arm.hand(home), arm.hand(moved), before[1])
+        self.assertLess(np.linalg.norm(human[:3]), 0.005)
+
+        replay = HandOffset(arm, 0.005, np.radians(2), [[-1, 1]] * 3)
+        for _ in range(10):
+            replay.step(np.array([0.004, -0.002, 0.001, 0.01, 0.02, -0.03]), home)
+        np.testing.assert_allclose(replay.step(human, home), human, atol=1e-9)
+        after = replay.target(home)
+        wanted = (arm.hand(moved)[0] - arm.hand(home)[0], arm.hand(moved)[1] @ arm.hand(home)[1].T)
+        np.testing.assert_allclose(after[0] - before[0], wanted[0], atol=1e-9)
+        np.testing.assert_allclose(after[1] @ before[1].T, wanted[1], atol=1e-9)
 
 
 class LaunchTests(unittest.TestCase):

@@ -1,0 +1,16 @@
+# 컵을 집어 접시 위로 옮기는 가상 작업의 학습. 사용법은 sim/README.md
+
+steps: 18000            # 학습할 조종 길이 (15 Hz, 900 step = 1분)
+save_every: 900         # 이 간격마다 policy를 저장 (eval이 각각을 평가해 학습 곡선을 그림, 영상은 5분마다)
+seeds: [0, 1]           # 같은 설정을 무작위(초기값·노이즈·컵 순서)만 바꿔 따로 학습. 결과는 평균과 시드별로 봄
+workers: 14             # 동시에 돌릴 학습 수
+
+base:                   # 기본 설정. variants는 여기서 바꿀 것만 적음
+  imitation: 1.0        # 모방 loss의 크기. 0이면 끔
+  rl: false             # true면 모방 위에 RL(SAC)을 더함
+  noise_mm: 2           # 탐색 노이즈 크기 (회전은 1 mm당 0.4도)
+
+variants:               # 학습할 설정. 체크포인트는 train/checkpoints/<설정>/seed<n>.pt (다시 학습하면 덮어씀)
+  imitation: {}
+  # imitation_rl: {rl: true}
+  # rl: {imitation: 0.0, rl: true}

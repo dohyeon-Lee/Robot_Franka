@@ -5,6 +5,7 @@ import xml.etree.ElementTree as ET
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+GRIPPER_LENGTH_M = 0.15    # Flange to the middle of the Robotiq 2F-85 pads (model value, 0.142 to 0.155)
 MODEL = Path(__file__).resolve().parents[2] / "droid/droid/robot_ik/franka/fr3.xml"
 
 
@@ -26,6 +27,11 @@ class FrankaArm:
             pose = pose @ fixed @ _rotate_z(angle)
             frames.append(pose)
         return frames, pose @ self._flange_transform
+
+    def hand(self, q):
+        """Position between the finger pads and the hand's rotation matrix, in the base frame."""
+        _, flange = self.joint_frames(q)
+        return flange[:3, 3] + GRIPPER_LENGTH_M * flange[:3, 2], flange[:3, :3]
 
     def jacobian(self, q, point):
         """6x7 Jacobian of `point` (base frame, metres): linear rows, then angular."""

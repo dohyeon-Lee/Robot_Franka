@@ -7,14 +7,16 @@ import numpy as np
 import yaml
 
 from kinematics import FrankaArm
+from observation import HUMAN, POLICY
 from paths import ROOT
+from replay import UNDO_STEPS
+from reward import human_moved
 
 REPORTS = ROOT / "reports"
 STILL_WINDOW_S = 5.0
 MOVE_GAP_S = 0.5           # Probe steps further apart than this are separate moves
 MAX_HAND_MOTION_MM = 2.0
 LONG_GAP_MS = 150
-HUMAN_MOVING_MM = 1.5      # Per step; above the tremor measured with GELLO held still
 RECORDS_PER_MINUTE = 30     # learner.jsonl has one record every 2 s
 MAX_COMMAND_GAP_S = 0.3    # A longer gap means following was turned off
 
@@ -89,7 +91,7 @@ def probe_moves(signals):
     human = flange_poses(command["human"])
     human_position = human[:, :3, :3] @ ee_offset + human[:, :3, 3]
 
-    sent = np.flatnonzero(np.any(step["residual_requested"] != 0, axis=1))
+    sent = np.flatnonzero(np.any(step["residual_requested"][:, :3] != 0, axis=1))
     groups = np.split(sent, np.flatnonzero(np.diff(step["t"][sent]) > MOVE_GAP_S) + 1)
     moves = []
     for group in groups:
@@ -99,11 +101,11 @@ def probe_moves(signals):
         def displacement(times, positions):
             return mean_between(times, positions, *after) - mean_between(times, positions, *before)
 
-        applied = step["residual"][group].sum(axis=0)
+        applied = step["offset"][group[-1]] - (step["offset"][group[0] - 1] if group[0] else 0)    # Base frame
         robot = displacement(state["t"], state["ee_pose"][:, :3])
         hand = displacement(command["t"], human_position)
         direction = applied / np.linalg.norm(applied)
-        moves.append({"size": np.linalg.norm(step["residual_requested"][group[0]]) * 1000,
+        moves.append({"size": np.linalg.norm(step["residual_requested"][group[0], :3]) * 1000,
                       "count": len(group),
                       "applied": np.linalg.norm(applied) * 1000,
                       "measured": (robot - hand) @ direction * 1000,
@@ -111,45 +113,65 @@ def probe_moves(signals):
     return [move for move in moves if np.isfinite(move["measured"])]
 
 
-def human_moving_ratio(step):
-    return np.mean(np.linalg.norm(step["human_motion"], axis=1) * 1000 > HUMAN_MOVING_MM)
+def steering(step, config):
+    """Per step: did the human move the arm (translation or rotation) or pull the trigger?"""
+    moving = (config["reward"]["moving_mm"] / 1000, np.radians(config["reward"]["moving_deg"]))
+    return human_moved(step["human"], step["pull"], moving)
 
 
-def steering_per_grasp(step, control_hz):
+def steering_per_grasp(step, config):
     """Seconds of steering for each gripper closing, for the first and the last third of them.
 
     The share of time spent steering hides progress: a faster human just starts the next object.
     """
-    closed = step["gripper"].ravel() > 0.75
+    closed = step["closed"].ravel() > 0.5
     grasps = np.flatnonzero(closed[1:] & ~closed[:-1]) + 1
     if len(grasps) < 4:
         return f"물체당 조종 시간  잡기 {len(grasps)}번이라 계산하지 않음 (4번 이상 필요)"
-    moving = np.linalg.norm(step["human_motion"], axis=1) * 1000 > HUMAN_MOVING_MM
-    seconds = [part.sum() / control_hz for part in np.split(moving, grasps)[1:-1]]
+    moving = steering(step, config)
+    seconds = [part.sum() / config["control_hz"] for part in np.split(moving, grasps)[1:-1]]
     third = max(1, len(seconds) // 3)
     return (f"물체당 조종 시간  처음 {np.mean(seconds[:third]):.1f}초 → 마지막 {np.mean(seconds[-third:]):.1f}초"
             f" (잡기 {len(grasps)}번, 앞뒤 {third}번씩 평균)")
 
 
+def gripper_changes(step):
+    """Gripper changes by the policy and by the human, and how many of the policy's the human reverted."""
+    changed_by = step["changed_by"].ravel()
+    reverted, last_policy = 0, None
+    for index, who in enumerate(changed_by):
+        if step["step"][index] == 0:
+            last_policy = None
+        if who == POLICY:
+            last_policy = index
+        elif who == HUMAN:
+            reverted += last_policy is not None and index - last_policy <= UNDO_STEPS
+            last_policy = None
+    return int((changed_by == POLICY).sum()), int((changed_by == HUMAN).sum()), reverted
+
+
+def blocked_ratio(step):
+    """Steps in which the residual asked to move but was (mostly) not applied: workspace or reach."""
+    asked = np.linalg.norm(step["residual_requested"][:, :3], axis=1) > 1e-6
+    applied = np.linalg.norm(step["residual"][:, :3], axis=1)
+    blocked = asked & (applied < 0.5 * np.linalg.norm(step["residual_requested"][:, :3], axis=1))
+    return blocked.sum() / max(asked.sum(), 1)
+
+
 def policy_summary(session, step):
-    config = yaml.safe_load((session / "config.yaml").read_text())
     records = [json.loads(line) for line in (session / "policy.jsonl").read_text().splitlines()]
     used = [record for record in records if "compute_ms" in record]
     if not used:
         return ["policy            실행된 step이 없음"]
     compute = np.array([record["compute_ms"] for record in used])
     image_age = np.array([record["image_age_ms"] for record in used])
-    offset = np.linalg.norm(step["offset"], axis=1) * 1000
-    starts = np.flatnonzero(np.diff(step["step"], prepend=np.inf) <= 0)
-    requested = np.concatenate([part.cumsum(axis=0) for part in np.split(step["residual_requested"], starts[1:])])
-    drift = np.linalg.norm(step["offset"] - requested, axis=1).max() * 1000
-    at_limit = np.mean(offset > 0.95 * config["residual"]["max_offset_mm"])
+    by_policy, by_human, reverted = gripper_changes(step)
     return [
         f"policy 계산       중앙값 {np.median(compute):.0f}, 99% {np.percentile(compute, 99):.0f} ms",
         f"policy 영상 지연  중앙값 {np.median(image_age):.0f}, 99% {np.percentile(image_age, 99):.0f} ms",
         f"policy 누락       step의 {np.mean(~step['residual_received']):.1%}, 영상 끊김 {len(records) - len(used)} step",
-        f"보정 누적         중앙값 {np.median(offset):.1f}, 최대 {offset.max():.1f} mm, 한도 근처 {at_limit:.0%}",
-        f"보정 밀림         residual 합과 최대 {drift:.1f} mm 차이",
+        f"residual 막힘     움직이려 한 step의 {blocked_ratio(step):.1%} (작업 공간·관절 한계)",
+        f"그리퍼 변경       policy {by_policy}번 (사람이 {UNDO_STEPS} step 안에 되돌림 {reverted}번), 사람 {by_human}번",
     ]
 
 
@@ -160,7 +182,7 @@ def learning_summary(session):
     if not used:
         return ["학습              쓸 수 있는 step이 없음"]
     lines = [f"학습              데이터 {used[-1]['steps']} step, 업데이트 {records[-1]['updates']}회",
-             "  분   조종 시간   반대 벌점   residual 크기   Q"]
+             "  분   조종 시간   모방 오차   residual 크기   반대 벌점   Q"]
     for start in range(0, len(used), RECORDS_PER_MINUTE):
         part = used[start:start + RECORDS_PER_MINUTE]
 
@@ -168,8 +190,8 @@ def learning_summary(session):
             values = [record[name] for record in part if name in record]
             return np.mean(values) if values else np.nan
 
-        lines.append(f"  {start // RECORDS_PER_MINUTE + 1:2d}   {mean('moved'):8.0%}   {mean('opposition'):8.3f}"
-                     f"   {mean('action_size'):10.0%}   {mean('value'):6.2f}")
+        lines.append(f"  {start // RECORDS_PER_MINUTE + 1:2d}   {mean('moved'):8.0%}   {mean('imitation_loss'):8.3f}"
+                     f"   {mean('action_size'):10.0%}   {mean('opposition'):8.3f}   {mean('value'):6.2f}")
     return lines
 
 
@@ -179,7 +201,7 @@ def mean_between(times, values, start, end):
 
 
 def probe_summary(signals):
-    if not np.any(signals["step"]["residual_requested"]):
+    if not np.any(signals["step"]["residual_requested"][:, :3]):
         return ["residual 반응      보낸 residual이 없어 계산하지 않음"]
     groups = defaultdict(list)
     for move in probe_moves(signals):
@@ -212,10 +234,12 @@ def summary(session):
         lines.append(f"EE 모델 차이      최대 {mismatch:.2f} mm (1 mm를 크게 넘으면 Jacobian 기준점 확인)")
     if "step" not in signals or "applied" not in signals:
         return lines + ["추종 구간이 없어 손떨림과 추종 오차는 계산하지 않았습니다."]
+    if "human" not in signals["step"]:
+        return lines + ["이전 형식의 기록이라 나머지는 계산하지 않았습니다."]
 
     step = signals["step"]
     lines.append(f"추종 시간         {len(step['t']) / config['control_hz']:.0f}초")
-    still = stillest_window(step["t"], np.linalg.norm(step["human_motion"], axis=1) * 1000)
+    still = stillest_window(step["t"], np.linalg.norm(step["human"][:, :3], axis=1) * 1000)
     if still is None:
         lines.append(f"손떨림            추종 시간이 {STILL_WINDOW_S:.0f}초보다 짧아 계산하지 않음")
     else:
@@ -226,14 +250,17 @@ def summary(session):
         errors = " ".join(f"{value:.4f}" for value in result["error_rad"])
         lines.append(f"로봇 지연         {result['delay_ms']:.0f} ms")
         lines.append(f"지연 보정 후 오차 J1..J7 {errors} rad")
-    lines.append(f"residual 누적     최대 {np.abs(step['b']).max():.4f} rad")
-    lines.append(f"사람이 움직인 시간 {human_moving_ratio(step):.0%} ({HUMAN_MOVING_MM:g} mm/step 초과)")
+    lines.append(f"residual 누적     최대 {np.linalg.norm(step['offset'], axis=1).max() * 1000:.0f} mm, "
+                 f"{np.degrees(np.linalg.norm(step['turn'], axis=1).max()):.0f}도")
+    lines.append(f"사람이 조종한 시간 {steering(step, config).mean():.0%} "
+                 f"({config['reward']['moving_mm']:g} mm 또는 {config['reward']['moving_deg']:g}도/step 초과, 방아쇠 포함)")
     if config.get("mode") == "probe":
         lines += probe_summary(signals)
     if config.get("mode") in ("policy", "learn"):
         lines += policy_summary(session, step)
-        lines.append(steering_per_grasp(step, config["control_hz"]))
+        lines.append(steering_per_grasp(step, config))
     if config.get("mode") == "learn":
+        lines.append(f"학습 방식         {'모방 + RL' if config['learning']['rl'] else '모방만'}")
         lines += learning_summary(session)
     return lines
 

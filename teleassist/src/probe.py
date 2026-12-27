@@ -1,5 +1,8 @@
 """Sends known residual steps while GELLO is held still, to see how far the robot really moves.
 
+Steps are along the hand axes: x and y sideways, -z away from the fingers ("up" when the
+hand points down). The gripper is left to the human.
+
 Starts when following turns on and stops for good when it turns off.
 """
 import argparse
@@ -7,6 +10,8 @@ from pathlib import Path
 import time
 
 import numpy as np
+
+from observation import ACTION_FIELDS, ACTION_TOPIC, pack
 
 STILL_S = 10.0                # Hand tremor is measured before the first move
 STEP_SIZES_MM = (1, 3, 5)
@@ -16,11 +21,11 @@ SETTLE_S = 1.5
 
 
 def schedule():
-    """[(seconds after following starts, dx in metres)]: forward, left and up, and back each time."""
+    """[(seconds after following starts, translation in metres)]: along each hand axis, and back each time."""
     steps, t = [], STILL_S
     for size in STEP_SIZES_MM:
         for count in STEP_COUNTS:
-            for axis in np.eye(3):
+            for axis in -np.eye(3)[::-1]:
                 for direction in (axis, -axis):
                     for _ in range(count):
                         steps.append((t, direction * size / 1000))
@@ -44,7 +49,7 @@ def main():
 
     rclpy.init(args=[])
     node = rclpy.create_node("teleassist_probe")
-    publisher = node.create_publisher(Float64MultiArray, "/teleassist/residual", 1)
+    publisher = node.create_publisher(Float64MultiArray, ACTION_TOPIC, 1)
 
     def show(text):
         notice_path.write_text(text)
@@ -64,7 +69,9 @@ def main():
             return
         elapsed = time.monotonic() - started
         if steps and elapsed >= steps[0][0]:
-            publisher.publish(Float64MultiArray(data=steps.pop(0)[1].tolist()))
+            translation = steps.pop(0)[1]
+            publisher.publish(Float64MultiArray(data=pack(
+                ACTION_FIELDS, residual=np.append(translation, np.zeros(3)), gripper=0.0, noise=np.zeros(6))))
         elif elapsed >= total:
             finished = True
             show("측정 완료. record 버튼으로 멈춘 뒤 종료하세요.")

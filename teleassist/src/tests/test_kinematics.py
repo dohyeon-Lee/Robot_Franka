@@ -15,6 +15,12 @@ class KinematicsTests(unittest.TestCase):
         _, flange = self.arm.joint_frames(READY)
         np.testing.assert_allclose(flange[:3, 3], [0.3069, 0.0, 0.5903], atol=2e-4)
 
+    def test_hand_is_the_pad_centre_in_front_of_the_flange(self):
+        _, flange = self.arm.joint_frames(READY)
+        position, rotation = self.arm.hand(READY)
+        np.testing.assert_allclose(position, flange[:3, 3] + 0.15 * flange[:3, 2], atol=1e-12)
+        np.testing.assert_allclose(rotation, flange[:3, :3], atol=1e-12)
+
     def test_jacobian_matches_finite_differences(self):
         rng = np.random.default_rng(0)
         tool = np.array([0.02, -0.01, 0.15, 1.0])   # Any point fixed to the flange

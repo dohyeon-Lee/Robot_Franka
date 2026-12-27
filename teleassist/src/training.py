@@ -1,9 +1,11 @@
-"""Soft actor-critic for a small, slowly growing dataset from the real robot.
+"""Learning from a small, slowly growing dataset of the real robot: imitation, optionally with RL.
 
-From FlashSAC (arXiv 2604.04539): a categorical critic with a fixed value range, unit-norm
-weights, few large updates and a low target entropy. Different here: LayerNorm instead of
-BatchNorm, because the actor runs on single samples while the data keeps changing, and
-exploration comes from ExplorationNoise instead of the actor's own standard deviation.
+Imitation: the policy should do by itself what human and residual did together.
+
+RL: soft actor-critic after FlashSAC (arXiv 2604.04539) with a categorical critic with a fixed
+value range, unit-norm weights, few large updates and a low target entropy. Different here:
+LayerNorm instead of BatchNorm, because the actor runs on single samples while the data keeps
+changing, and exploration comes from ExplorationNoise instead of the actor's own deviation.
 """
 import copy
 import math
@@ -14,25 +16,27 @@ from torch.nn import functional as F
 
 from experience import FEATURE_SIZE
 from observation import STATE_SIZE
-from policy import ACTION_LIMIT, Actor
+from policy import ACTION_SIZE, Actor
 
 GAMMA = 0.97                   # Looks about 2 s ahead at 15 Hz
 LEARNING_RATE = 3e-4
 TARGET_RATE = 0.01
 ACTOR_PERIOD = 2               # Critic updates per actor update
+IMITATION_WEIGHT = 1.0
+SATURATION = 1.5               # Outputs beyond this (before tanh) are pushed back, so they can still change
 BINS = 101
 RETURN_RANGE = 5.0             # The worst possible return is scaled to -RETURN_RANGE
 INITIAL_TEMPERATURE = 0.01
-TARGET_STD = 0.15              # Of the action before scaling by ACTION_LIMIT
-TARGET_ENTROPY = 0.5 * 3 * math.log(2 * math.pi * math.e * TARGET_STD**2)
+TARGET_STD = 0.15              # Of the action
+TARGET_ENTROPY = 0.5 * ACTION_SIZE * math.log(2 * math.pi * math.e * TARGET_STD**2)
 
 
 class Critic(nn.Module):
-    """Two value distributions for (observation, human motion, residual)."""
+    """Two value distributions for (observation, human action, residual and gripper)."""
 
     def __init__(self, hidden=512):
         super().__init__()
-        size = FEATURE_SIZE + STATE_SIZE + 3 + 3
+        size = FEATURE_SIZE + STATE_SIZE + 2 * ACTION_SIZE
         self.networks = nn.ModuleList(nn.Sequential(
             nn.Linear(size, hidden), nn.LayerNorm(hidden), nn.ReLU(),
             nn.Linear(hidden, hidden), nn.LayerNorm(hidden), nn.ReLU(),
@@ -69,8 +73,9 @@ def normalise_weights(network):
             layer.weight.copy_(F.normalize(layer.weight, dim=-1))
 
 
-class SAC:
-    def __init__(self, device, opposition_weight):
+class Trainer:
+    def __init__(self, device, opposition_weight, rl):
+        self.rl = rl
         self.actor = Actor().to(device)
         self.critic = Critic().to(device)
         self.target = copy.deepcopy(self.critic).requires_grad_(False)
@@ -83,13 +88,13 @@ class SAC:
         self.reward_scale = (1 - GAMMA) * RETURN_RANGE / (1 + opposition_weight)
         self.updates = 0
 
-    def update(self, batch, train_actor):
-        metrics = self.update_critic(batch)
-        if train_actor and self.updates % ACTOR_PERIOD == 0:
+    def update(self, batch, train_actor=True):
+        metrics = {}
+        if self.rl:
+            metrics.update(self.update_critic(batch))
+            train_actor = train_actor and self.updates % ACTOR_PERIOD == 0
+        if train_actor:
             metrics.update(self.update_actor(batch))
-        with torch.no_grad():
-            for slow, fast in zip(self.target.parameters(), self.critic.parameters()):
-                slow.lerp_(fast, TARGET_RATE)
         self.updates += 1
         return metrics
 
@@ -109,21 +114,35 @@ class SAC:
         loss = -(target_probs * log_probs).sum(-1).mean()
         self.step("critic", loss)
         normalise_weights(self.critic)
+        with torch.no_grad():
+            for slow, fast in zip(self.target.parameters(), self.critic.parameters()):
+                slow.lerp_(fast, TARGET_RATE)
         return {"critic_loss": loss.detach(), "value": self.critic.mean(log_probs.detach()).mean()}
 
     def update_actor(self, batch):
+        raw = self.actor.distribution(batch["feature"], batch["state"]).mean
+        action = torch.tanh(raw)
+        imitation = F.mse_loss(action, batch["wanted"].clamp(-1, 1))
+        loss = IMITATION_WEIGHT * imitation + 0.01 * F.relu(raw.abs() - SATURATION).square().sum(-1).mean()
+        metrics = {"imitation_loss": imitation.detach(), "action_size": action[:, :3].detach().norm(dim=-1).mean()}
+        if self.rl:
+            rl_loss, log_prob = self.rl_loss(batch)
+            loss = loss + rl_loss
+        self.step("actor", loss)
+        normalise_weights(self.actor)
+        if self.rl:
+            entropy = -log_prob.detach().mean()
+            self.step("temperature", self.log_temperature.exp() * (entropy - TARGET_ENTROPY))
+            metrics.update(entropy=entropy, temperature=self.log_temperature.exp().detach())
+        return metrics
+
+    def rl_loss(self, batch):
+        """Prefer what the critic values, without passing gradients to the critic."""
         action, log_prob = self.actor.sample(batch["feature"], batch["state"])
         self.critic.requires_grad_(False)
         value = self.critic.mean(self.critic(batch["feature"], batch["state"], batch["human"], action)).min(0).values
-        loss = (self.log_temperature.exp().detach() * log_prob - value).mean()
-        self.step("actor", loss)
         self.critic.requires_grad_(True)
-        normalise_weights(self.actor)
-
-        entropy = -log_prob.detach().mean()
-        self.step("temperature", self.log_temperature.exp() * (entropy - TARGET_ENTROPY))
-        size = action.detach().norm(dim=-1).mean() / (ACTION_LIMIT * math.sqrt(3))
-        return {"entropy": entropy, "temperature": self.log_temperature.exp().detach(), "action_size": size}
+        return (self.log_temperature.exp().detach() * log_prob - value).mean(), log_prob
 
     def step(self, name, loss):
         self.optimizers[name].zero_grad(set_to_none=True)

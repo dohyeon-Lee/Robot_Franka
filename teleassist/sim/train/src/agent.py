@@ -6,6 +6,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from world import MAX_STEP
+
 GAMMA = 0.97
 BINS = 101
 RETURN_RANGE = 5.0
@@ -75,25 +77,20 @@ def normalise_weights(network):
 
 
 class Agent:
-    def __init__(self, observation_size, imitation, rl, human_slice, mask_human):
+    def __init__(self, observation_size, imitation, rl):
         self.actor, self.critic = Actor(observation_size), Critic(observation_size)
         self.target = copy.deepcopy(self.critic).requires_grad_(False)
         self.log_temperature = torch.tensor(math.log(0.01), requires_grad=True)
         self.imitation, self.rl = imitation, rl
-        self.human_slice, self.mask_human = human_slice, mask_human
         self.optimizers = [torch.optim.Adam(parameters, lr=3e-4) for parameters in
                            (self.actor.parameters(), self.critic.parameters(), [self.log_temperature])]
         self.updates = 0
 
     def update(self, batch, train_actor):
-        if self.mask_human:
-            hidden = torch.rand(len(batch["reward"]), 1) < 0.5
-            for name in ("observation", "next_observation"):
-                batch[name] = batch[name].clone()
-                batch[name][:, self.human_slice] *= ~hidden
         if self.rl:
             self.update_critic(batch)
-        if train_actor and self.updates % 2 == 0:
+            train_actor = train_actor and self.updates % 2 == 0     # The critic learns twice as often
+        if train_actor:
             self.update_actor(batch)
         self.updates += 1
 
@@ -130,3 +127,10 @@ class Agent:
         self.optimizers[index].zero_grad(set_to_none=True)
         loss.backward()
         self.optimizers[index].step()
+
+
+@torch.no_grad()
+def decide(actor, observation):
+    """Residual (6, hand frame, SI units) and gripper wish (-1 to 1) without noise."""
+    action = actor(torch.from_numpy(observation)[None])[0].numpy().astype(float)
+    return action[:6] * MAX_STEP, action[6]

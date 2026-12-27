@@ -7,22 +7,21 @@ import torch
 from torch import nn
 
 from experience import FEATURE_SIZE
-from observation import STATE_SIZE
+from observation import STATE_SIZE, largest_step
 from residual import limit_norm
 from vision import ImageEncoder
 
 NOISE_HOLD_STEPS = (3, 8)     # Friction hides noise that changes direction at every step
-
-
-ACTION_LIMIT = 1 / math.sqrt(3)    # Per axis, so that all three together are at most one full step
+NOISE_DEG_PER_MM = 0.4
+ACTION_SIZE = 7               # Translation 3, rotation 3, gripper 1
 LOG_STD_RANGE = (-5.0, 0.0)
 ACTOR_FILE = "actor.pt"
 
 
 class Actor(nn.Module):
-    """Image feature + state history -> residual as a fraction of the largest step.
+    """Image feature + state history -> residual as a fraction of the largest step, and the gripper.
 
-    Starts at exactly zero. The standard deviation is only used for learning.
+    Starts at exactly zero. The standard deviation is only used by RL.
     """
 
     def __init__(self, hidden=256):
@@ -31,7 +30,7 @@ class Actor(nn.Module):
             nn.Linear(FEATURE_SIZE + STATE_SIZE, hidden), nn.LayerNorm(hidden), nn.ReLU(),
             nn.Linear(hidden, hidden), nn.LayerNorm(hidden), nn.ReLU(),
         )
-        self.output = nn.Linear(hidden, 6)
+        self.output = nn.Linear(hidden, 2 * ACTION_SIZE)
         nn.init.zeros_(self.output.weight)
         nn.init.zeros_(self.output.bias)
 
@@ -41,23 +40,23 @@ class Actor(nn.Module):
         return torch.distributions.Normal(mean, (low + (high - low) * torch.sigmoid(log_std)).exp())
 
     def forward(self, feature, state):
-        return ACTION_LIMIT * torch.tanh(self.distribution(feature, state).mean)
+        return torch.tanh(self.distribution(feature, state).mean)
 
     def sample(self, feature, state):
-        """A random action and its log probability (before the constant ACTION_LIMIT)."""
+        """A random action and its log probability."""
         distribution = self.distribution(feature, state)
         raw = distribution.rsample()
         log_prob = distribution.log_prob(raw) - 2 * (math.log(2) - raw - nn.functional.softplus(-2 * raw))
-        return ACTION_LIMIT * torch.tanh(raw), log_prob.sum(-1)
+        return torch.tanh(raw), log_prob.sum(-1)
 
 
 class Policy:
-    """Encoder and actor on one device: numpy in, metres out."""
+    """Encoder and actor on one device: numpy in, metres and radians out."""
 
     def __init__(self, device, config):
         self.device = device
         self.config = config
-        self.max_step_m = config["residual"]["max_step_mm"] / 1000
+        self.scale = np.append(largest_step(config), 1.0)
         self.encoder = ImageEncoder().to(device)
         self.actor = Actor().to(device).eval()
         self.weights_path = Path(config["learning"]["folder"]) / ACTOR_FILE
@@ -66,10 +65,10 @@ class Policy:
 
     @torch.inference_mode()
     def __call__(self, grey, state):
-        """Residual in metres and the image feature."""
+        """Residual (6) with the gripper (-1 open to 1 closed), and the image feature."""
         feature = self.encoder(torch.from_numpy(grey).to(self.device)[None])
         action = self.actor(feature, torch.from_numpy(state).to(self.device)[None])
-        return action[0].cpu().numpy().astype(float) * self.max_step_m, feature[0].cpu().numpy()
+        return action[0].cpu().numpy().astype(float) * self.scale, feature[0].cpu().numpy()
 
     def reload(self):
         """Use the learner's newest weights, if there are any."""
@@ -82,9 +81,13 @@ class Policy:
         self.updates = saved["updates"]
 
 
+def step_limits(config):
+    """What the actor's output means; stays the same during one learning run."""
+    return {name: config["residual"][name] for name in ("max_step_mm", "max_step_deg")}
+
+
 def check_settings(saved, config):
-    """The residual limits stay the same during one learning run."""
-    if saved["residual"] != config["residual"]:
+    if saved["residual"] != step_limits(config):
         raise ValueError(f"학습할 때의 residual 설정은 {saved['residual']}입니다. "
                          "config.yaml을 되돌리거나 learning.name을 새로 정하세요.")
 
@@ -96,24 +99,23 @@ class ExplorationNoise:
     so it cannot slowly push the robot away from GELLO.
     """
 
-    def __init__(self, size_m, max_step_m, seed=None):
-        self.size_m = size_m
-        self.max_step_m = max_step_m
+    def __init__(self, size_mm, max_step, seed=None):
+        self.size = np.array([size_mm / 1000] * 3 + [np.radians(NOISE_DEG_PER_MM * size_mm)] * 3)
+        self.max_step = max_step
         self.random = np.random.default_rng(seed)
         self.reset()
 
     def reset(self):
-        self.position = np.zeros(3)
-        self.target = np.zeros(3)
+        self.position = np.zeros(6)
+        self.target = np.zeros(6)
         self.remaining = 0
 
     def step(self):
-        if self.size_m == 0:
-            return np.zeros(3)
         if self.remaining == 0:
-            self.target = self.random.normal(0, self.size_m, 3)
+            self.target = self.random.normal(0, 1, 6) * self.size
             self.remaining = self.random.integers(NOISE_HOLD_STEPS[0], NOISE_HOLD_STEPS[1] + 1)
-        step = limit_norm((self.target - self.position) / self.remaining, self.max_step_m)
+        step = (self.target - self.position) / self.remaining
+        step = np.concatenate([limit_norm(step[:3], self.max_step[0]), limit_norm(step[3:], self.max_step[3])])
         self.position = self.position + step
         self.remaining -= 1
         return step

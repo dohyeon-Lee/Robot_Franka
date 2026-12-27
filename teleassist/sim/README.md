@@ -6,22 +6,47 @@
 ## 실행
 
 ```bash
-./run.sh compare                        # config.yaml의 모든 설정 비교
-./run.sh train --variant "기본"          # 한 설정만 학습
-./run.sh draw --name compare            # 저장된 결과로 표·그래프·영상만 다시 만들기
+train/run.sh                              # train/config.yaml의 모든 설정 × 시드를 학습
+train/run.sh --variant imitation          # config.yaml의 variants 중 하나만 학습
+eval/run.sh                               # 저장된 policy를 평가하고 표·그래프·영상 만들기
 ```
 
-`cpu_refactor` 할당이 있으면 자동으로 그 안에서 실행합니다. GPU는 쓰지 않습니다.
-`--name`을 주면 `results/<이름>/`에 따로 저장하고, 없으면 같은 이름의 이전 결과를 덮어씁니다.
+학습은 `train/checkpoints/<설정>/`에 체크포인트를 남기고, 평가는 그곳의 모든 설정을 읽어 `eval/outputs/<설정>/`에 결과를 씁니다.
+설정 이름은 `imitation`(모방만), `imitation_rl`(모방 + RL), `rl`(RL만)입니다. 다시 학습하면 그 설정의 체크포인트를 덮어씁니다.
+`cpu_refactor` Slurm 할당이 있으면 자동으로 그 안에서 실행합니다. GPU는 쓰지 않습니다.
 
-## 결과 보기 (`results/<이름>/`)
+| 위치 | 내용 |
+|---|---|
+| `train/config.yaml` | 학습 길이, 시드, 학습할 설정 |
+| `train/src/` | `world.py` 컵·접시·로봇·사람 / `observation.py` policy 입력 / `agent.py` actor·critic·학습 식 / `learn.py` 보상·기억·학습 순서 |
+| `train/checkpoints/<설정>/seed<n>.pt` | 체크포인트 (학습이 만듦, git 제외) |
+| `eval/config.yaml` | 평가 길이, 영상 길이 |
+| `eval/src/` | `evaluate.py` 저장된 policy 하나 평가 / `draw.py` 표와 그림 |
+| `eval/outputs/<설정>/` | 평가 결과 (평가가 만듦) |
+
+**시드:** 같은 설정을 무작위(초기 가중치, 탐색 노이즈, 컵 순서)만 바꿔 따로 학습한 것입니다. 한 번의 결과가 운인지 보려고 여러 번 돌립니다.
+
+**체크포인트:** 시드마다 `.pt` 하나에 학습 중 `save_every`마다 저장한 actor와 그때 사람의 신뢰가 모두 들어 있습니다(첫 번째는 학습 전).
+
+## 평가 결과 (`eval/outputs/`)
 
 | 파일 | 내용 |
 |---|---|
-| `summary.md` | 설정별 최종 성적 표 |
-| `comparison.png` | 설정별 최종 성적 비교 |
-| `curves.png` | 학습하면서 성적이 변하는 모습 |
-| `movies/<설정>.gif` | 학습 전 / 중간 / 끝의 움직임, 20초씩 이어서 (첫 시드) |
+| `<설정>/summary.md` | 학습 전과 후의 성적(시드 평균과 시드별), 그리고 VLA처럼 동작하는 상위 명령으로 한 평가 |
+| `<설정>/curves.png` | 학습하면서 성적이 변하는 모습 (굵은 선: 평균, 얇은 선: 시드별) |
+| `<설정>/while_training/00min.gif` … | 첫 시드가 학습 0, 5, 10 … 분일 때의 움직임, 하나씩 따로. 위에서 본 모습과 3차원 |
+| `<설정>/with_vla/20min/` … | 학습 5, 20분(`vla_at_min`) policy를 VLA처럼 동작하는 상위 명령으로: `scores.png`(컵당 시간), `every05.gif` …, `no_vla.gif`(상위 명령 없이 residual만) |
+| `<설정>/results.json` | 저장된 policy마다의 성적 |
+| `comparison.md`, `comparison.png` | 설정이 둘 이상일 때만, 설정끼리 비교 |
+
+## policy 구조 (로봇과 같음)
+
+- 입력: 카메라 대신 쓰는 특징 128 + 현재 측정 손 자세 9 + 측정 손 history 8 step × 10 + 목표 손 history 8 step × 10
+  - history의 각 step은 현재 측정 손 기준 상대 자세(위치 3 + 회전 6)와 그리퍼(열린 정도 / 명령)
+  - 목표 = GELLO + 누적 residual. step 사이 변화가 실제 명령된 움직임, 최신 목표 − 측정이 추종 지연
+- 출력: 손 좌표 이동 3 + 회전 3 (step당 5 mm, 2도까지) + 그리퍼 1
+- 모방: 다음 3 step 실제 움직임 평균(노이즈 제외), 그리퍼는 3 step 뒤 상태. 사람이 2초 안에 되돌린 그리퍼 변경은 고쳐서 모방
+- RL (켜면 모방 위에 더함): SAC, r = −(사람이 움직였거나 트리거를 당김) − 0.5 · (사람이 residual을 되돌린 정도), γ 0.97
 
 ## 사람과 평가
 
@@ -32,10 +57,10 @@
 - 신뢰가 50% 이하면 바로 돕습니다. 50%를 넘어야 기다리기 시작하고, 100%면 2초까지 기다립니다.
 - 정해진 일정은 없습니다. policy가 나빠지면 신뢰가 떨어져 다시 바로 조종합니다.
 
-학습 도중 일정 간격으로, 그때의 신뢰를 가진 사람과 함께 노이즈 없이 2분 동안 같은 컵 위치로 평가합니다.
+평가는 저장된 policy마다, 그 policy를 저장할 때의 신뢰를 가진 사람과 함께 노이즈 없이 2분 동안 같은 컵 위치로 합니다.
 주된 성적은 **컵 하나를 옮기는 데 사람이 조종한 시간**입니다. 이 값이 줄면서 분당 컵 수가 유지되면 성공입니다.
 
-## 파일
+**VLA처럼 동작하는 상위 명령으로 한 평가**(`eval/config.yaml`의 `vla_every`): 사람 대신 n step마다 한 번,
+그 순간의 정답 움직임(목표 쪽으로 가는 한 step)과 맞는 그리퍼를 줍니다. residual이 무엇을 했는지는 보지 않고, 나머지 step은 아무것도 주지 않습니다.
+학습한 policy만(`vla_at_min`분 시점) 평가하고(학습 전에는 residual이 0이라 상위 명령이 n step에 한 step만 움직여 비교가 안 됨), 상위 명령이 아예 없는 경우(residual만)도 같이 봅니다. 성적은 컵 하나당 걸린 시간입니다.
 
-`world.py` 컵·접시·로봇·사람 / `agent.py` actor·critic·학습 식 / `train.py` 입력·보상·학습 순서와 평가 /
-`draw.py` 표와 그림 / `main.py` 명령
