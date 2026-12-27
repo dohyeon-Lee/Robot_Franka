@@ -21,22 +21,20 @@ UI_PYTHON = "/usr/bin/python3"    # System Tk supports Korean fonts (same as col
 
 def load_config(path):
     config = yaml.safe_load(path.read_text())
-    residual, reward, learning = config["residual"], config["reward"], config["learning"]
+    residual, steering, learning = config["residual"], config["steering"], config["learning"]
     for name, value in [("control_hz", config["control_hz"]),
                         ("residual.max_step_mm", residual["max_step_mm"]),
                         ("residual.max_step_deg", residual["max_step_deg"]),
-                        ("reward.moving_mm", reward["moving_mm"]),
-                        ("reward.moving_deg", reward["moving_deg"])]:
+                        ("steering.moving_mm", steering["moving_mm"]),
+                        ("steering.moving_deg", steering["moving_deg"])]:
         if not math.isfinite(value) or value <= 0:
             raise ValueError(f"{name}은 0보다 커야 합니다: {value}")
     for axis in "xyz":
         low, high = residual["workspace_m"][axis]
         if not low < high:
             raise ValueError(f"residual.workspace_m.{axis}는 [작은 값, 큰 값]이어야 합니다.")
-    if config["policy"]["noise_mm"] < 0 or reward["opposition_weight"] < 0:
-        raise ValueError("policy.noise_mm과 reward.opposition_weight는 0 이상이어야 합니다.")
-    if not isinstance(learning["rl"], bool):
-        raise ValueError("learning.rl은 true 또는 false입니다.")
+    if config["policy"]["noise_mm"] < 0:
+        raise ValueError("policy.noise_mm은 0 이상이어야 합니다.")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", str(learning["name"])):
         raise ValueError("learning.name에는 영문, 숫자, _, -만 쓸 수 있습니다.")
     learning["folder"] = str((path.parent / learning["folder"] / str(learning["name"])).resolve())

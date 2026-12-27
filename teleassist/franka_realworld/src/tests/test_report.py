@@ -27,7 +27,7 @@ class ReportTests(unittest.TestCase):
         self.assertLess(result["error_rad"].max(), 1e-3)
 
     def test_steering_is_counted_between_grasps(self):
-        config = {"control_hz": 15.0, "reward": {"moving_mm": 1.5, "moving_deg": 0.5}}
+        config = {"control_hz": 15.0, "steering": {"moving_mm": 1.5, "moving_deg": 0.5}}
         closed, human, pull = np.zeros((1200, 1)), np.zeros((1200, 6)), np.zeros(1200)
         for number in range(8):                       # A grasp every 10 s, steering 6 s and later 2 s
             start = number * 150
@@ -46,8 +46,7 @@ class ReportTests(unittest.TestCase):
 
     def test_learning_curve_has_one_line_per_minute(self):
         records = [{"t": 2.0 * i, "steps": 30 * i, "updates": 0 if i < 30 else i,
-                    "moved": None if i % 2 else (0.8 if i < 30 else 0.4), "opposition": 0.1} for i in range(60)]
-        records[-1]["value"] = -2.0
+                    "moved": None if i % 2 else (0.8 if i < 30 else 0.4)} for i in range(60)]
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "learner.jsonl").write_text("\n".join(map(json.dumps, records)))
             lines = learning_summary(Path(folder))

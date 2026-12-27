@@ -10,7 +10,7 @@ from kinematics import FrankaArm
 from observation import HUMAN, POLICY
 from paths import ROOT
 from replay import UNDO_STEPS
-from reward import human_moved
+from steering import human_moved, steering_limits
 
 REPORTS = ROOT / "reports"
 STILL_WINDOW_S = 5.0
@@ -115,8 +115,7 @@ def probe_moves(signals):
 
 def steering(step, config):
     """Per step: did the human move the arm (translation or rotation) or pull the trigger?"""
-    moving = (config["reward"]["moving_mm"] / 1000, np.radians(config["reward"]["moving_deg"]))
-    return human_moved(step["human"], step["pull"], moving)
+    return human_moved(step["human"], step["pull"], steering_limits(config))
 
 
 def steering_per_grasp(step, config):
@@ -185,7 +184,7 @@ def learning_summary(session):
     if not used:
         return ["학습              쓸 수 있는 step이 없음"]
     lines = [f"학습              데이터 {used[-1]['steps']} step, 업데이트 {records[-1]['updates']}회",
-             "  분   조종 시간   모방 오차   residual 크기   반대 벌점   Q"]
+             "  분   조종 시간   모방 오차   residual 크기"]
     for start in range(0, len(used), RECORDS_PER_MINUTE):
         part = used[start:start + RECORDS_PER_MINUTE]
 
@@ -194,7 +193,7 @@ def learning_summary(session):
             return np.mean(values) if values else np.nan
 
         lines.append(f"  {start // RECORDS_PER_MINUTE + 1:2d}   {mean('moved'):8.0%}   {mean('imitation_loss'):8.3f}"
-                     f"   {mean('action_size'):10.0%}   {mean('opposition'):8.3f}   {mean('value'):6.2f}")
+                     f"   {mean('action_size'):10.0%}")
     return lines
 
 
@@ -256,14 +255,13 @@ def summary(session):
     lines.append(f"residual 누적     최대 {np.linalg.norm(step['offset'], axis=1).max() * 1000:.0f} mm, "
                  f"{np.degrees(np.linalg.norm(step['turn'], axis=1).max()):.0f}도")
     lines.append(f"사람이 조종한 시간 {steering(step, config).mean():.0%} "
-                 f"({config['reward']['moving_mm']:g} mm 또는 {config['reward']['moving_deg']:g}도/step 초과, 방아쇠 포함)")
+                 f"({config['steering']['moving_mm']:g} mm 또는 {config['steering']['moving_deg']:g}도/step 초과, 방아쇠 포함)")
     if config.get("mode") == "probe":
         lines += probe_summary(signals)
     if config.get("mode") in ("policy", "learn"):
         lines += policy_summary(session, step)
         lines.append(steering_per_grasp(step, config))
     if config.get("mode") == "learn":
-        lines.append(f"학습 방식         {'모방 + RL' if config['learning']['rl'] else '모방만'}")
         lines += learning_summary(session)
     return lines
 

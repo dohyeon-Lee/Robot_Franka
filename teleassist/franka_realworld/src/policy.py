@@ -1,5 +1,4 @@
 """The residual policy and the exploration noise added to it."""
-import math
 from pathlib import Path
 import time
 
@@ -15,7 +14,6 @@ from vision import ImageEncoder
 NOISE_HOLD_STEPS = (3, 8)     # Friction hides noise that changes direction at every step
 NOISE_DEG_PER_MM = 0.4
 ACTION_SIZE = 7               # Translation 3, rotation 3, gripper 1
-LOG_STD_RANGE = (-5.0, 0.0)
 ACTOR_FILE = "actor.pt"       # In the learning folder, for the next run
 LIVE_FOLDER = Path("/dev/shm")    # In memory: the learner publishes many times per second
 
@@ -23,7 +21,7 @@ LIVE_FOLDER = Path("/dev/shm")    # In memory: the learner publishes many times 
 class Actor(nn.Module):
     """Image feature + state history -> residual as a fraction of the largest step, and the gripper.
 
-    Starts at exactly zero. The standard deviation is only used by RL.
+    Starts at exactly zero.
     """
 
     def __init__(self, hidden=256):
@@ -32,24 +30,16 @@ class Actor(nn.Module):
             nn.Linear(FEATURE_SIZE + STATE_SIZE, hidden), nn.LayerNorm(hidden), nn.ReLU(),
             nn.Linear(hidden, hidden), nn.LayerNorm(hidden), nn.ReLU(),
         )
-        self.output = nn.Linear(hidden, 2 * ACTION_SIZE)
+        self.output = nn.Linear(hidden, ACTION_SIZE)
         nn.init.zeros_(self.output.weight)
         nn.init.zeros_(self.output.bias)
 
-    def distribution(self, feature, state):
-        mean, log_std = self.output(self.layers(torch.cat([feature, state], dim=-1))).chunk(2, dim=-1)
-        low, high = LOG_STD_RANGE
-        return torch.distributions.Normal(mean, (low + (high - low) * torch.sigmoid(log_std)).exp())
+    def raw(self, feature, state):
+        """The output before tanh"""
+        return self.output(self.layers(torch.cat([feature, state], dim=-1)))
 
     def forward(self, feature, state):
-        return torch.tanh(self.distribution(feature, state).mean)
-
-    def sample(self, feature, state):
-        """A random action and its log probability."""
-        distribution = self.distribution(feature, state)
-        raw = distribution.rsample()
-        log_prob = distribution.log_prob(raw) - 2 * (math.log(2) - raw - nn.functional.softplus(-2 * raw))
-        return torch.tanh(raw), log_prob.sum(-1)
+        return torch.tanh(self.raw(feature, state))
 
 
 def live_file(session):

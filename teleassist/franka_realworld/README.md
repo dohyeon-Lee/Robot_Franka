@@ -2,7 +2,7 @@
 
 GELLO teleop 중간에서 policy가 손(집게 패드 중심)을 조금씩 옮기고 돌리며, 그리퍼도 여닫을 수 있습니다. 설계는 [DESIGN.md](../DESIGN.md)에 있습니다.
 
-policy는 손목 영상과 최근 움직임을 보고, **사람과 policy가 함께 실제로 한 움직임을 모방**하도록 조종 중에 학습합니다. 학습 전에는 출력이 0입니다. RL 코드도 있지만 기본으로 꺼져 있습니다(`learning.rl`).
+policy는 손목 영상과 최근 움직임을 보고, **사람과 policy가 함께 실제로 한 움직임을 모방**하도록 조종 중에 학습합니다. 학습 전에는 출력이 0입니다.
 
 ## 실행
 
@@ -86,7 +86,6 @@ assist 노드가 매 step(15 Hz) 상태를 보내면 policy가 답하고, 그 �
 | 화면 표시 | 뜻 |
 |---|---|
 | 데이터 모으는 중 | 조종 약 70초(1000 step)까지. residual은 노이즈뿐 |
-| critic 준비 중 | `rl: true`일 때만. 평가 모델만 학습 |
 | 학습 중 | policy가 바뀌기 시작 |
 | 학습 쉬는 중 | 새 데이터가 없음. 다시 추종하면 이어서 학습 |
 
@@ -130,9 +129,9 @@ assist 노드가 매 step(15 Hz) 상태를 보내면 policy가 답하고, 그 �
 | `observation.py` | step 메시지 형식과 policy 입력(측정·목표 손 history) |
 | `vision.py` | 손목 영상 전처리와 ResNet-18 |
 | `experience.py` | step마다 특징, 상태, 사람·policy 움직임, 그리퍼를 파일에 저장 |
-| `reward.py` | 조종 시간과 반대 방향 감점(RL용, 모방만일 때는 기록용) |
+| `steering.py` | 사람이 조종 중인지 판단 (리포트용) |
 | `replay.py` | 학습 데이터 버퍼, 모방 정답 |
-| `training.py` | 모방 학습, 켜면 critic과 SAC |
+| `training.py` | 모방 학습 |
 | `learner.py` | 새 데이터를 읽어 쉬지 않고 학습하고 가중치를 배포하는 프로세스 |
 | `probe.py` | residual 반응 실험의 순서와 발행 |
 | `report.py` | 수신 주기, 손떨림, 지연, 추종 오차, 조종 시간, 그리퍼 변경 계산 |

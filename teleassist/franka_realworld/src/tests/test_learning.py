@@ -8,11 +8,10 @@ import yaml
 
 from experience import FILE_NAME, ROW, ExperienceWriter, earlier_sessions, read_experience
 from observation import HUMAN, POLICY
-from reward import LOOKAHEAD, RewardSettings, label
+from steering import human_moved, steering_limits
 
 HAS_TORCH = all(importlib.util.find_spec(name) for name in ("torch", "torchvision", "cv2"))
 MAX_STEP = np.array([0.005] * 3 + [np.radians(2.0)] * 3)
-SETTINGS = RewardSettings(moving=(0.0015, np.radians(0.5)), opposition_weight=0.5, max_step=MAX_STEP)
 
 
 def steps(count, seed=None):
@@ -29,47 +28,20 @@ def steps(count, seed=None):
     return rows
 
 
-def config(folder, name="a", rl=False):
-    return {"mode": "learn", "learning": {"name": name, "folder": str(folder), "rl": rl},
-            "reward": {"moving_mm": 1.5, "moving_deg": 0.5, "opposition_weight": 0.5},
+def config(folder, name="a"):
+    return {"mode": "learn", "learning": {"name": name, "folder": str(folder)},
+            "steering": {"moving_mm": 1.5, "moving_deg": 0.5},
             "residual": {"max_step_mm": 5.0, "max_step_deg": 2.0}}
 
 
-class RewardTests(unittest.TestCase):
-    def test_residual_is_judged_by_the_human_motion_after_it(self):
+class SteeringTests(unittest.TestCase):
+    def test_motion_beyond_tremor_and_trigger_pulls_count(self):
         rows = steps(20)
-        rows["residual"][6] = [0.005, 0, 0, 0, 0, 0]             # Decided at row 5
-        rows["human"][7:12] = [-0.002, 0, 0, 0, 0, 0]            # Then the human goes back
-        labels = label(rows, SETTINGS)
-        self.assertAlmostEqual(labels["opposition"][5], 1.0, places=5)
-        self.assertAlmostEqual(labels["reward"][5], -1.5, places=5)
-        self.assertEqual(np.count_nonzero(labels["opposition"]), 1)
-        np.testing.assert_array_equal(np.flatnonzero(labels["moved"]), range(5, 10))
-
-        rows["human"][7:12] = [0.002, 0, 0, 0, 0, 0]             # The same direction is not punished
-        self.assertEqual(label(rows, SETTINGS)["reward"][5], -1)
-        rows["human"][7:12] = [-0.001, 0, 0, 0, 0, 0]            # Neither is hand tremor
-        self.assertEqual(label(rows, SETTINGS)["reward"][5], 0)
-
-    def test_a_reverted_rotation_is_opposition_too(self):
-        rows = steps(20)
-        rows["residual"][6] = [0, 0, 0, 0, 0, np.radians(2)]
-        rows["human"][7:12] = [0, 0, 0, 0, 0, -np.radians(1)]
-        labels = label(rows, SETTINGS)
-        self.assertAlmostEqual(labels["opposition"][5], 1.0, places=5)
-        np.testing.assert_array_equal(np.flatnonzero(labels["moved"]), range(5, 10))
-
-    def test_a_trigger_pull_counts_as_steering(self):
-        rows = steps(20)
+        rows["human"][3, 0], rows["human"][4, 0] = 0.002, 0.001    # The second is hand tremor
+        rows["human"][6, 5] = np.radians(1)
         rows["pull"][9] = 1
-        np.testing.assert_array_equal(np.flatnonzero(label(rows, SETTINGS)["moved"]), [7])
-
-    def test_a_transition_never_crosses_a_gap(self):
-        rows = steps(40)
-        rows["step"][20:] = np.arange(20)
-        usable = np.flatnonzero(label(rows, SETTINGS)["usable"])
-        last = 20 - LOOKAHEAD - 2
-        np.testing.assert_array_equal(usable, [*range(last + 1), *range(20, 20 + last + 1)])
+        moved = human_moved(rows["human"], rows["pull"], steering_limits(config("")))
+        np.testing.assert_array_equal(np.flatnonzero(moved), [3, 6, 9])
 
 
 class ExperienceTests(unittest.TestCase):
@@ -96,46 +68,38 @@ class ExperienceTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_TORCH, "torch, torchvision or cv2 is not installed here")
 class ReplayTests(unittest.TestCase):
-    def test_buffer_gives_the_same_transitions_in_any_portions(self):
-        from replay import ReplayBuffer
+    def test_a_row_is_used_once_its_next_steps_are_known_and_never_across_a_gap(self):
+        from replay import IMITATE_STEPS, ReplayBuffer
         rows = np.concatenate([steps(30, seed=1), steps(40, seed=2)])
-        expected = label(rows, SETTINGS)
         for portion in (1, 3, 70):
-            buffer = ReplayBuffer("cpu", SETTINGS, capacity=100)
+            buffer = ReplayBuffer("cpu", MAX_STEP, capacity=100)
             for start in range(0, len(rows), portion):
                 buffer.add(rows[start:start + portion])
-            np.testing.assert_array_equal(buffer.choices, np.flatnonzero(expected["usable"]))
-            np.testing.assert_allclose(buffer.columns["reward"][buffer.choices], expected["reward"][buffer.choices],
-                                       atol=1e-6)
+            np.testing.assert_array_equal(buffer.choices, [*range(30 - IMITATE_STEPS), *range(30, 70 - IMITATE_STEPS)])
+            self.assertEqual(buffer.total, 70 - 2 * IMITATE_STEPS)
 
     def test_full_buffer_drops_the_oldest_steps_and_keeps_rows_aligned(self):
-        from replay import ReplayBuffer
+        from replay import IMITATE_STEPS, ReplayBuffer
         rows = steps(500, seed=3)
-        buffer = ReplayBuffer("cpu", SETTINGS, capacity=100)
+        buffer = ReplayBuffer("cpu", MAX_STEP, capacity=100)
         for row in rows:
             buffer.add(row[None])
-        expected = label(rows, SETTINGS)
         self.assertLessEqual(buffer.size, 100)
-        self.assertEqual(buffer.total, expected["usable"].sum())
-        batch = buffer.sample(64, np.random.default_rng(0))
-        original = batch["feature"][:, 0].numpy().astype(int)    # Column 0 holds the row number
-        self.assertGreater(original.min(), 390)
-        closed = 2 * rows["closed"][:, None] - 1.0
-        np.testing.assert_allclose(batch["reward"], expected["reward"][original], atol=1e-6)
-        np.testing.assert_allclose(batch["action"], np.hstack([rows["residual"] / MAX_STEP, closed])[original + 1],
-                                   atol=1e-5)
-        human = np.hstack([rows["human"] / MAX_STEP, rows["pull"][:, None]])
-        np.testing.assert_allclose(batch["human"], human[original + 1], atol=1e-5)
-        np.testing.assert_allclose(batch["next_human"], human[original + 2], atol=1e-5)
-        np.testing.assert_array_equal(batch["next_feature"][:, 0], original + 1)
+        self.assertEqual(buffer.total, 500 - IMITATE_STEPS)
+        self.check_targets(buffer, rows, oldest=390)
 
     def test_imitation_target_is_the_motion_after_the_observation_without_noise(self):
-        from replay import IMITATE_STEPS, ReplayBuffer
+        from replay import ReplayBuffer
         rows = steps(60, seed=4)
-        buffer = ReplayBuffer("cpu", SETTINGS)
+        buffer = ReplayBuffer("cpu", MAX_STEP)
         buffer.add(rows)
-        batch = buffer.sample(32, np.random.default_rng(0))
-        original = batch["feature"][:, 0].numpy().astype(int)
+        self.check_targets(buffer, rows)
+
+    def check_targets(self, buffer, rows, oldest=0):
+        from replay import IMITATE_STEPS
+        batch = buffer.sample(64, np.random.default_rng(0))
+        original = batch["feature"][:, 0].numpy().astype(int)    # Column 0 holds the row number
+        self.assertGreaterEqual(original.min(), oldest)
         intended = (rows["total"] - rows["noise"]) / MAX_STEP
         motion = np.mean([intended[original + 1 + k] for k in range(IMITATE_STEPS)], axis=0)
         np.testing.assert_allclose(batch["wanted"][:, :6], motion, atol=1e-5)
@@ -149,7 +113,7 @@ class ReplayTests(unittest.TestCase):
         late = 50 + UNDO_STEPS + 1
         rows["closed"][50:late] = 1                               # The human let go only much later
         rows["changed_by"][[50, late]] = [POLICY, HUMAN]
-        buffer = ReplayBuffer("cpu", SETTINGS)
+        buffer = ReplayBuffer("cpu", MAX_STEP)
         for start in range(0, 200, 7):
             buffer.add(rows[start:start + 7])
         gripper = buffer.columns["intended"][:200, 6].numpy()
@@ -159,39 +123,26 @@ class ReplayTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_TORCH, "torch, torchvision or cv2 is not installed here")
 class LearnerTests(unittest.TestCase):
-    def test_projection_keeps_the_total_and_the_mean(self):
-        import torch
-        from training import project
-        values = torch.linspace(-6, 1, 101)
-        probs = torch.softmax(torch.randn(8, 101), -1)
-        targets = -0.1 + 0.9 * values.expand(8, -1)
-        result = project(probs, targets, values)
-        torch.testing.assert_close(result.sum(-1), torch.ones(8))
-        torch.testing.assert_close((result * values).sum(-1), (probs * targets).sum(-1), atol=1e-4, rtol=0)
-        outside = project(probs, targets + 100, values)
-        torch.testing.assert_close(outside[:, -1], torch.ones(8), atol=1e-3, rtol=0)
-
     def test_imitation_learns_a_constant_motion(self):
         import torch
         from training import Trainer
-        trainer = Trainer("cpu", 0.5, rl=False)
+        trainer = Trainer("cpu")
         wanted = torch.tensor([[0.5, 0, 0, 0, 0, -0.3, 1.0]]).expand(64, -1)
         batch = {"feature": torch.randn(64, 512), "state": torch.randn(64, trainer.actor.layers[0].in_features - 512),
                  "wanted": wanted}
         for _ in range(300):
-            metrics = trainer.update(batch)
-        self.assertNotIn("critic_loss", metrics)
+            trainer.update(batch)
         action = trainer.actor(batch["feature"], batch["state"])
         torch.testing.assert_close(action[:, :6], wanted[:, :6], atol=0.05, rtol=0)
         self.assertTrue((action[:, 6] > 0.8).all())    # Not quite 1: it must stay able to change
 
-    def learner_session(self, folder, rl):
+    def learner_session(self, folder):
         import learner as module
         folder = Path(folder)
         session = folder / "sessions/1"
         session.mkdir(parents=True)
-        (session / "config.yaml").write_text(yaml.safe_dump(config(folder, rl=rl)))
-        return module.Learner(config(folder, rl=rl), session, "cpu"), session
+        (session / "config.yaml").write_text(yaml.safe_dump(config(folder)))
+        return module.Learner(config(folder), session, "cpu"), session
 
     def test_learner_starts_at_zero_then_trains_and_continues_from_its_checkpoint(self):
         import torch
@@ -200,7 +151,7 @@ class LearnerTests(unittest.TestCase):
         from policy import ACTOR_FILE, Actor
         with tempfile.TemporaryDirectory() as folder, patch.multiple(
                 module, MIN_TRANSITIONS=50, BATCH_SIZE=16):
-            learner, session = self.learner_session(folder, rl=False)
+            learner, session = self.learner_session(folder)
             folder = Path(folder)
             learner.read_new_steps()
             self.assertFalse(learner.ready())
@@ -236,28 +187,10 @@ class LearnerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 module.Learner(changed, folder / "sessions/2", "cpu")
 
-    def test_with_rl_the_critic_learns_first(self):
-        import torch
-        from unittest.mock import patch
-        import learner as module
-        with tempfile.TemporaryDirectory() as folder, patch.multiple(
-                module, MIN_TRANSITIONS=50, CRITIC_ONLY_UPDATES=4, BATCH_SIZE=16):
-            learner, session = self.learner_session(folder, rl=True)
-            steps(80, seed=5).tofile(session / FILE_NAME)
-            learner.read_new_steps()
-            inputs = torch.ones(1, 512), torch.ones(1, learner.buffer.columns["state"].shape[1])
-            for _ in range(4):
-                learner.update()
-            self.assertFalse(learner.trainer.actor(*inputs).any())
-            self.assertIn("critic_loss", learner.metrics)
-            for _ in range(4):
-                learner.update()
-            self.assertTrue(learner.trainer.actor(*inputs).any())
-
     def test_policy_takes_live_weights_at_once_and_the_saved_ones_afterwards(self):
         from policy import Policy
         with tempfile.TemporaryDirectory() as folder:
-            learner, _ = self.learner_session(folder, rl=False)
+            learner, _ = self.learner_session(folder)
             live = Path(folder) / "live.pt"
             policy = Policy("cpu", config(folder), live)
             policy.reload()

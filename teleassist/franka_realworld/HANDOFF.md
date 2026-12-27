@@ -22,7 +22,7 @@ residual policy (항상) ──┘        │
 ```
 
 - 목표: task를 정하지 않은 play data로 잡기 같은 low-level 동작을 익힌 뒤, policy만 떼어 VLA나 Agent 아래에 붙이는 것.
-- 학습은 **모방만** 합니다. RL(SAC) 코드는 있지만 꺼 두었습니다(`learning.rl: false`).
+- 학습은 **모방만** 합니다. 로봇 코드에는 RL이 없습니다. RL 비교는 `../sim/`에서만 합니다.
 - 성공 라벨, 사람이 조종한 구간의 구분은 쓰지 않습니다. 모든 step을 똑같이 학습합니다. 사용자가 정한 방향입니다.
 
 ## 2. 이번에 바뀐 것 (2026-12-27, 모두 실기 미확인)
@@ -36,7 +36,8 @@ residual policy (항상) ──┘        │
 | step 메시지 | `command`, `ee_pose` 포함 | 둘을 빼고 `target`(목표 손 자세)을 넣음 |
 | 학습 데이터 파일 | `experience.f32` | `experience_state169.f32`. 입력 구조가 다른 데이터는 섞이지 않음 |
 | `learning.name` | `cup_imitation` | `cup_async`. 예전 학습은 입력이 달라 이어서 쓸 수 없음 |
-| 리포트 | | `가중치 나이` 줄 추가 |
+| RL | 꺼진 채로 들어 있음 (`learning.rl`, `reward`) | 코드와 설정에서 제거. `reward`는 리포트용 기준만 남겨 `steering`으로 이름 변경, `reward.py` → `steering.py` |
+| 리포트 | RL용 `반대 벌점`, `Q`, `학습 방식` | 셋을 빼고 `가중치 나이` 줄 추가 |
 
 - 새 step이 2초 넘게 없으면(HOME 이동, 대기) 학습을 쉽니다. 같은 데이터만 반복해 과적합하지 않게 하기 위해서입니다.
 - 모방 정답, 출력, 노이즈, 그리퍼 규칙, 작업 공간 제한, IK는 바꾸지 않았습니다.

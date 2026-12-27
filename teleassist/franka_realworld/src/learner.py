@@ -16,13 +16,13 @@ import torch
 import yaml
 
 from experience import FILE_NAME, earlier_sessions, read_experience
+from observation import largest_step
 from policy import ACTOR_FILE, check_settings, choose_device, fixed_settings, live_file
 from replay import ReplayBuffer
-from reward import RewardSettings
+from steering import human_moved, steering_limits
 from training import Trainer
 
 MIN_TRANSITIONS = 1000        # About 70 s of teleop before the first update
-CRITIC_ONLY_UPDATES = 500     # With RL, the residual stays zero until the critic has learned something
 UPDATES_PER_PUBLISH = 5
 IDLE_S = 2.0                  # Without new steps for this long (HOME, waiting), do not overfit the old ones
 BATCH_SIZE = 256
@@ -44,12 +44,11 @@ class Learner:
         self.session = Path(session)
         self.folder = Path(config["learning"]["folder"])
         self.random = np.random.default_rng(seed)
-        self.buffer = ReplayBuffer(device, RewardSettings.from_config(config))
-        self.rl = config["learning"]["rl"]
-        self.trainer = Trainer(device, config["reward"]["opposition_weight"], self.rl)
+        self.buffer = ReplayBuffer(device, largest_step(config))
+        self.trainer = Trainer(device)
         self.rows_read = 0
         self.last_step = -np.inf  # When new steps last arrived
-        self.labels = []          # Of the steps since the last report
+        self.moved = []           # Did the human steer? For the steps since the last report
         self.metrics = {}
         self.restore(device)
 
@@ -69,15 +68,14 @@ class Learner:
         if len(rows):
             self.rows_read += len(rows)
             self.last_step = time.monotonic()
-            self.labels.append(self.buffer.add(rows))
+            self.buffer.add(rows)
+            self.moved.extend(human_moved(rows["human"], rows["pull"], steering_limits(self.config)))
 
     def ready(self):
         return len(self.buffer) >= MIN_TRANSITIONS and time.monotonic() - self.last_step < IDLE_S
 
     def update(self):
-        batch = self.buffer.sample(BATCH_SIZE, self.random)
-        ready = not self.rl or self.trainer.updates >= CRITIC_ONLY_UPDATES
-        self.metrics.update(self.trainer.update(batch, train_actor=ready))
+        self.metrics = self.trainer.update(self.buffer.sample(BATCH_SIZE, self.random))
 
     # --- Output ---
 
@@ -95,18 +93,14 @@ class Learner:
     def status(self):
         if len(self.buffer) < MIN_TRANSITIONS:
             return f"데이터 모으는 중 {len(self.buffer)} / {MIN_TRANSITIONS} step"
-        if self.rl and self.trainer.updates < CRITIC_ONLY_UPDATES:
-            return f"critic 준비 중 {self.trainer.updates} / {CRITIC_ONLY_UPDATES}"
         return f"{'학습 중' if self.ready() else '학습 쉬는 중 (새 데이터 없음)'} · 데이터 {self.buffer.total} step · 업데이트 {self.trainer.updates}회"
 
     def report(self):
         """One line per REPORT_EVERY_S for learner.jsonl."""
-        record = {"t": time.monotonic(), "steps": self.buffer.total, "updates": self.trainer.updates}
-        for name in ("moved", "opposition"):
-            values = [labels[name] for labels in self.labels]
-            record[name] = float(np.concatenate(values).mean()) if any(map(len, values)) else None
+        record = {"t": time.monotonic(), "steps": self.buffer.total, "updates": self.trainer.updates,
+                  "moved": float(np.mean(self.moved)) if self.moved else None}
         record.update({name: float(value) for name, value in self.metrics.items()})
-        self.labels = []
+        self.moved = []
         return record
 
 
