@@ -143,7 +143,7 @@ class AssistNode(Node):
 
         # The policy answers this with the residual for the next control step.
         self.observation_pub.publish(Float64MultiArray(data=pack(
-            step=self.step, joints=self.joints, command=self.sent, ee_pose=self.ee_pose, **values)))
+            step=self.step, joints=self.joints, target=np.append(target[0], rotation_vector(target[1])), **values)))
         self.step += 1
 
     def log(self, kind, **values):

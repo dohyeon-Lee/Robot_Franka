@@ -14,9 +14,10 @@ CHECKPOINTS = TRAIN / "checkpoints"
 
 
 def one_run(name, settings, steps, save_every, seed):
-    def report(step, steering, trust):
-        print(f"{name} (seed {seed}) {step / 900:4.0f} min | steering while learning {steering:4.0%} | trust {trust:.0%}",
-              flush=True)
+    def report(step, steering, trust, updates, age, late):
+        weights = "not learning yet" if age is None else f"{updates} updates, weights {age * 1000:.0f} ms old"
+        print(f"{name} (seed {seed}) {step / 900:4.0f} min | steering while learning {steering:4.0%} | trust {trust:4.0%}"
+              f" | {weights} | late steps {late:.0%}", flush=True)
 
     saved = train(settings, steps, save_every, seed, report)
     path = CHECKPOINTS / name / f"seed{seed}.pt"

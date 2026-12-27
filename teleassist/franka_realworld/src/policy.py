@@ -1,6 +1,7 @@
 """The residual policy and the exploration noise added to it."""
 import math
 from pathlib import Path
+import time
 
 import numpy as np
 import torch
@@ -15,7 +16,8 @@ NOISE_HOLD_STEPS = (3, 8)     # Friction hides noise that changes direction at e
 NOISE_DEG_PER_MM = 0.4
 ACTION_SIZE = 7               # Translation 3, rotation 3, gripper 1
 LOG_STD_RANGE = (-5.0, 0.0)
-ACTOR_FILE = "actor.pt"
+ACTOR_FILE = "actor.pt"       # In the learning folder, for the next run
+LIVE_FOLDER = Path("/dev/shm")    # In memory: the learner publishes many times per second
 
 
 class Actor(nn.Module):
@@ -50,17 +52,25 @@ class Actor(nn.Module):
         return torch.tanh(raw), log_prob.sum(-1)
 
 
+def live_file(session):
+    """The newest weights while the learner of this session runs."""
+    return LIVE_FOLDER / f"teleassist_{Path(session).name}.pt"
+
+
 class Policy:
     """Encoder and actor on one device: numpy in, metres and radians out."""
 
-    def __init__(self, device, config):
+    def __init__(self, device, config, live=None):
+        """live: file in which a running learner publishes, if there is one."""
         self.device = device
         self.config = config
         self.scale = np.append(largest_step(config), 1.0)
         self.encoder = ImageEncoder().to(device)
         self.actor = Actor().to(device).eval()
-        self.weights_path = Path(config["learning"]["folder"]) / ACTOR_FILE
-        self.weights_time = None
+        self.saved = Path(config["learning"]["folder"]) / ACTOR_FILE
+        self.live = live
+        self.loaded = None           # File and time of the weights in use
+        self.published = None        # When the learner of this session made them
         self.updates = 0    # 0: not trained, the output is exactly zero
 
     @torch.inference_mode()
@@ -71,24 +81,32 @@ class Policy:
         return action[0].cpu().numpy().astype(float) * self.scale, feature[0].cpu().numpy()
 
     def reload(self):
-        """Use the learner's newest weights, if there are any."""
-        if not self.weights_path.is_file() or self.weights_path.stat().st_mtime_ns == self.weights_time:
+        """Use the newest weights, if there are any."""
+        path = self.live if self.live is not None and self.live.is_file() else self.saved
+        try:
+            version = path, path.stat().st_mtime_ns
+            if version == self.loaded:
+                return
+            weights = torch.load(path, map_location=self.device, weights_only=True)
+        except FileNotFoundError:    # Nothing learned yet, or the learner has just finished
             return
-        self.weights_time = self.weights_path.stat().st_mtime_ns
-        saved = torch.load(self.weights_path, map_location=self.device, weights_only=True)
-        check_settings(saved, self.config)
-        self.actor.load_state_dict(saved["actor"])
-        self.updates = saved["updates"]
+        check_settings(weights, self.config)
+        self.actor.load_state_dict(weights["actor"])
+        self.loaded, self.updates = version, weights["updates"]
+        self.published = weights["t"] if path == self.live else None
+
+    def weights_age_ms(self):
+        return None if self.published is None else (time.monotonic() - self.published) * 1000
 
 
-def step_limits(config):
-    """What the actor's output means; stays the same during one learning run."""
-    return {name: config["residual"][name] for name in ("max_step_mm", "max_step_deg")}
+def fixed_settings(config):
+    """What the actor's input and output mean; stays the same during one learning run."""
+    return {"state_size": STATE_SIZE, **{name: config["residual"][name] for name in ("max_step_mm", "max_step_deg")}}
 
 
 def check_settings(saved, config):
-    if saved["residual"] != step_limits(config):
-        raise ValueError(f"학습할 때의 residual 설정은 {saved['residual']}입니다. "
+    if saved.get("settings") != fixed_settings(config):
+        raise ValueError(f"저장된 학습은 지금과 policy 입력이나 residual 한도가 다릅니다: {saved.get('settings', '이전 형식')}. "
                          "config.yaml을 되돌리거나 learning.name을 새로 정하세요.")
 
 

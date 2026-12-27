@@ -52,4 +52,4 @@ def evaluate(path, index, steps, filmed, every=None):
     scores = {"step": saved["step"], "cups_per_minute": world.done * 900 / steps, "seconds_per_cup": steps / 15 / done,
               "steering_share": steering / steps, "steering_s": steering / 15 / done, "path_cm": path_m * 100 / done, "turn_deg": np.degrees(turn) / done,
               "pulls": pulls / done, "trust": float(world.human.trust), "offset_cm": float(np.median(offsets)) * 100}
-    return run["name"], run["seed"], index, every, scores, film
+    return Path(path).parent.name, run["seed"], index, every, scores, film

@@ -19,8 +19,8 @@ reward:                   # 사람이 한 step에 이보다 크게 움직이면 
   opposition_weight: 0.5  # RL에서 사람이 residual을 되돌렸을 때의 감점 크기
 
 learning:
-  name: cup_imitation     # 같은 이름이면 이어서 학습, 새 이름이면 처음부터
+  name: cup_async         # 같은 이름이면 이어서 학습, 새 이름이면 처음부터
   rl: false               # false: 모방만, true: 모방 + RL
-  folder: ../datasets/teleassist_learning
+  folder: ../../datasets/teleassist_learning
 
-session_root: ../datasets/teleassist   # 실행할 때마다 날짜 폴더 생성
+session_root: ../../datasets/teleassist   # 실행할 때마다 날짜 폴더 생성

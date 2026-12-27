@@ -1,9 +1,16 @@
 # teleassist 설계 (2026-12-15)
 
-논의로 정한 설계안입니다. 손 기준 이동·회전·gripper를 내는 모방 학습까지 구현했습니다(RL은 코드에 있고 꺼 둠). 사용법은 [src/README.md](src/README.md), 현재 상태와 다음 할 일은 [HANDOFF.md](HANDOFF.md)에 있습니다.
+논의로 정한 설계안입니다. 손 기준 이동·회전·gripper를 내는 모방 학습까지 구현했습니다(RL은 코드에 있고 꺼 둠). 사용법은 [franka_realworld/README.md](franka_realworld/README.md), 현재 상태와 다음 할 일은 [HANDOFF.md](franka_realworld/HANDOFF.md)에 있습니다.
 표기: **[확정]** 정한 것 / **[제안]** 시작값, 실험으로 조정 / **[미정]** 아직 안 정함
 
-2026-12-14 실기 학습 후 입출력을 다시 정했고, 2026-12-15 시뮬레이션([sim/](sim/README.md)) 비교로 학습 방식을 정해 로봇 코드에 반영했습니다. 아직 실기에서 확인하지 않았습니다. 이전 실험 수치는 [EXPERIMENTS.md](EXPERIMENTS.md)에 있습니다.
+2026-12-14 실기 학습 후 입출력을 다시 정했고, 2026-12-15 시뮬레이션([sim/](sim/README.md)) 비교로 학습 방식을 정해 로봇 코드에 반영했습니다. 아직 실기에서 확인하지 않았습니다. 이전 실험 수치는 [EXPERIMENTS.md](franka_realworld/EXPERIMENTS.md)에 있습니다.
+
+### 2026-12-27 결정 요약 (sim과 로봇 코드 모두 반영, 실기 미확인)
+
+- [확정] 입력: 손목 영상 특징 512 + 측정 손 자세 9 + 측정 손 history 8 step × 10 + 목표 손 history 8 step × 10. 목표 = GELLO + 누적 residual.
+- [확정] 학습은 비동기(Live Imitation, arXiv 2612.16126 방식): learner가 쉬지 않고 학습하고 5번마다 배포하며, policy는 매 step 가장 새 가중치를 쓴다.
+  논문과 달리 성공 라벨이나 사람이 조종한 구간의 구분 없이 모든 step을 바로 학습한다.
+- 아래 2026-12-15 요약과 다른 부분은 이 요약이 우선한다.
 
 ### 2026-12-15 결정 요약
 
@@ -11,8 +18,8 @@
 - [확정] 누적 한도 없음. 대신 policy가 손을 작업 공간 밖으로, 관절 한계 밖으로, 도달 못 하는 자세로 데려가지 못한다. 사람은 제한하지 않는다.
 - [확정] 학습은 **모방만**: 정답 = 관측 직후 3 step 동안 실제 한 움직임(사람 + policy − 탐색 노이즈)의 평균, gripper는 3 step 뒤 상태. 사람이 policy의 gripper 변경을 2초 안에 되돌리면 그 구간 정답을 되돌린 값으로 바꾼다.
   시뮬레이션(컵 하나당 조종 시간): 학습 전 10.5초, 모방만 5.4초, 모방 + RL 5.6초, RL만 52초. RL의 이득은 확인되지 않아 `learning.rl: false`로 둔다.
-- [확정] 사람 신호는 입력에 넣지 않는다. 입력은 실제로 일어난 움직임(사람 + policy)만. 나중에 VLA·Agent 아래에 붙일 때 그쪽에는 사람 신호가 없다. 시뮬레이션에서도 차이가 없거나 넣지 않는 쪽이 나았다.
-- [확정] 방아쇠: 끝까지 당길 때마다 gripper를 반대로. 0.5(절반 열림)는 쓰지 않는다. 규칙은 [src/README.md](src/README.md).
+- [확정] 사람 신호는 입력에 넣지 않는다. 입력은 실제로 일어난 움직임(사람 + policy)만. 나중에 VLA·Agent 아래에 붙일 때 그쪽에는 사람 신호가 없다.
+- [확정] 방아쇠: 끝까지 당길 때마다 gripper를 반대로. 0.5(절반 열림)는 쓰지 않는다. 규칙은 [franka_realworld/README.md](franka_realworld/README.md).
 - 아래 3~6절은 2026-12-14까지의 기록이며, 위와 다른 부분은 위가 우선한다.
 
 ## 1. 목표
@@ -96,7 +103,7 @@ critic에 합친 액션만 넣지 않는 이유는 벌점 p가 Δ 자체에 달�
 
 ## 6. 학습
 
-- 구현한 값은 [src/training.py](src/training.py), [src/learner.py](src/learner.py), [src/reward.py](src/reward.py) 위쪽 상수에 있다.
+- 구현한 값은 [training.py](franka_realworld/src/training.py), [learner.py](franka_realworld/src/learner.py), [reward.py](franka_realworld/src/reward.py) 위쪽 상수에 있다.
   γ=0.97, k=5, β=0.5, ε=1.5 mm, batch 256, step당 업데이트 4회, 데이터 1000 step부터 시작하고 첫 1000회는 critic만 학습.
 - FlashSAC에서 가져온 것: 구간 분포형 critic 2개, 가중치 정규화, 낮은 target entropy, actor는 2번에 1번 갱신.
   다르게 한 것: BatchNorm 대신 LayerNorm(로봇에서 한 장씩 계산하고 데이터 분포가 계속 바뀌므로), 탐색은 actor의 표준편차 대신 원점 근처 노이즈(b가 쌓이지 않게).

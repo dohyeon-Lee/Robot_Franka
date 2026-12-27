@@ -1,4 +1,4 @@
-# teleassist
+# teleassist 실제 로봇 (Franka + GELLO)
 
 GELLO teleop 중간에서 policy가 손(집게 패드 중심)을 조금씩 옮기고 돌리며, 그리퍼도 여닫을 수 있습니다. 설계는 [DESIGN.md](../DESIGN.md)에 있습니다.
 
@@ -9,7 +9,7 @@ policy는 손목 영상과 최근 움직임을 보고, **사람과 policy가 함
 NUC에서 `~/dohyeon/start_server.sh`를 켜고, 다른 수집·추론은 종료합니다. **시작하면 로봇이 HOME으로 이동합니다.**
 
 ```bash
-cd /home/rllab2/dohyeon/Robot_Franka/teleassist
+cd /home/rllab2/dohyeon/Robot_Franka/teleassist/franka_realworld
 ./run.sh test     # 로봇 없이 검사
 ./run.sh          # UI 열기 → HOME → record 버튼으로 시작/정지. 종료는 UI 버튼 또는 Ctrl+C
 ./run.sh probe    # 위와 같고, 추종 중 residual을 자동으로 보내 반응을 측정
@@ -18,9 +18,9 @@ cd /home/rllab2/dohyeon/Robot_Franka/teleassist
 ./run.sh report   # 최근 세션의 측정 결과를 다시 계산
 ```
 
-가상의 사람으로 학습 방식을 비교하는 시뮬레이션은 [`sim/`](../sim/README.md)에 있습니다.
+가상의 사람으로 학습 방식을 비교하는 시뮬레이션은 [`sim/`](../sim/README.md)에 있습니다. policy 입출력과 학습 방식은 여기와 같습니다.
 
-정상 종료하면 측정 결과가 화면에 나오고 `teleassist/reports/<세션>.txt`에 저장됩니다. 이 폴더는 git에 포함되므로 push하면 다른 곳에서도 볼 수 있습니다. 원본 기록(`datasets/`)은 포함되지 않습니다.
+정상 종료하면 측정 결과가 화면에 나오고 `franka_realworld/reports/<세션>.txt`에 저장됩니다. 이 폴더는 git에 포함되므로 push하면 다른 곳에서도 볼 수 있습니다. 원본 기록(`datasets/`)은 포함되지 않습니다.
 
 ## 그리퍼 (방아쇠)
 
@@ -45,11 +45,15 @@ assist 노드가 매 step(15 Hz) 상태를 보내면 policy가 답하고, 그 �
 | 입력 | 크기 |
 |---|---|
 | 손목 왼쪽 영상 → 흑백 224×224 → 고정 ResNet-18 | 512 |
-| 측정 관절각·그리퍼, 명령 − 측정 관절각 | 15 |
-| 손 위치와 자세 | 9 |
-| 최근 2초의 실제 움직임(사람 + policy)과 그리퍼 상태. 0.33초까지는 step마다, 그 뒤는 평균 | 56 |
+| 측정 손 자세 (로봇 base 기준 위치 3 + 회전 6) | 9 |
+| 측정 손 history: 최근 8 step × (자세 9 + 손가락 열린 정도 1) | 80 |
+| 목표 손 history: 최근 8 step × (자세 9 + 그리퍼 명령 1) | 80 |
 
-**사람이 한 부분은 입력에 따로 넣지 않습니다.** 나중에 policy를 떼어 VLA나 다른 상위 제어기 아래에 붙일 때 그쪽에는 "사람 신호"가 없기 때문입니다. 시뮬레이션에서도 넣지 않는 쪽이 같거나 나았습니다. 사람의 움직임은 데이터에 기록만 합니다.
+- 손 자세는 모두 집게 패드 중심이고, 측정 관절각에서 계산합니다. history는 현재 측정 손에서 본 상대 자세이며 현재 step부터 시작합니다.
+- 목표 = GELLO + 누적 residual입니다. step 사이의 변화가 실제로 명령된 움직임(사람 + policy)이고, 최신 목표와 현재 손의 차이가 추종 지연입니다.
+- 추종을 시작한 첫 step에는 과거를 현재 값으로 채웁니다.
+
+**사람이 한 부분은 입력에 따로 넣지 않습니다.** 나중에 policy를 떼어 VLA나 다른 상위 제어기 아래에 붙일 때 그쪽에는 "사람 신호"가 없기 때문입니다. 사람의 움직임은 데이터에 기록만 합니다.
 
 누적 거리에는 한도가 없습니다. 대신 policy는 손을 `workspace_m` 밖으로 데려갈 수 없고, 관절 한계나 도달할 수 없는 자세가 되면 그 step은 적용하지 않습니다. 사람은 제한하지 않습니다.
 
@@ -71,19 +75,27 @@ assist 노드가 매 step(15 Hz) 상태를 보내면 policy가 답하고, 그 �
 
 ### 3. 학습 (`./run.sh learn`)
 
-조종하는 동안 학습합니다. `policy`와 같지만 learner 프로세스가 함께 돌며 2초마다 새 가중치를 policy에 넘깁니다. **학습이 시작되면 로봇이 policy의 판단으로도 움직이고 그리퍼를 여닫습니다.**
+조종하는 동안 학습합니다. `policy`와 같지만 learner 프로세스가 함께 돕니다(비동기, Live Imitation 방식). 둘은 서로 기다리지 않습니다.
+
+- learner는 새 step이 들어오는 동안 쉬지 않고 학습하고, 5번 업데이트할 때마다 가중치를 배포합니다. step당 업데이트 횟수는 정해져 있지 않습니다.
+- policy는 매 step 판단하기 직전에 가장 새 가중치를 가져옵니다. 추종 도중에도 바뀝니다.
+- HOME 이동이나 대기처럼 새 step이 2초 넘게 없으면 학습을 쉽니다. 같은 데이터만 반복해 과적합하지 않게 하기 위해서입니다.
+
+**학습이 시작되면 로봇이 policy의 판단으로도 움직이고 그리퍼를 여닫습니다.**
 
 | 화면 표시 | 뜻 |
 |---|---|
 | 데이터 모으는 중 | 조종 약 70초(1000 step)까지. residual은 노이즈뿐 |
 | critic 준비 중 | `rl: true`일 때만. 평가 모델만 학습 |
 | 학습 중 | policy가 바뀌기 시작 |
+| 학습 쉬는 중 | 새 데이터가 없음. 다시 추종하면 이어서 학습 |
 
 - 모방 정답: 관측 직후 3 step 동안 실제로 한 움직임(사람 + policy, 탐색 노이즈 제외)의 평균과, 3 step 뒤의 그리퍼 상태입니다.
 - 사람이 거의 손을 대지 않아도 되는 곳에서는 policy가 자기 움직임을 그대로 배우므로, 사람은 틀린 곳만 고쳐 주면 됩니다.
 - 이상하게 움직이면 record로 멈추면 됩니다. HOME으로 돌아가며 보정은 0이 되고, 그때까지의 데이터는 남습니다.
 - 종료해도 `learning.name`이 같으면 다음 실행에서 이어서 학습합니다. 처음부터 하려면 이름을 바꿉니다.
-- `max_step_mm`, `max_step_deg`는 한 학습 안에서 고정입니다. 바꾸면 실행되지 않으므로 이름도 바꿉니다.
+- policy 입력 구조와 `max_step_mm`, `max_step_deg`는 한 학습 안에서 고정입니다. 다르면 실행되지 않으므로 이름도 바꿉니다.
+- 리포트의 `policy 계산` 99%가 33 ms를 넘으면 learner가 GPU를 너무 많이 쓰는 것입니다. `가중치 나이`는 조종에 쓴 가중치가 배포된 지 얼마나 됐는지입니다.
 - 배운 policy만 써 보려면 `noise_mm: 0`으로 `./run.sh policy`를 실행합니다.
 
 ### 일반 측정
@@ -115,13 +127,13 @@ assist 노드가 매 step(15 Hz) 상태를 보내면 policy가 답하고, 그 �
 | `kinematics.py` | Franka FK, Jacobian, 패드 중심 위치 |
 | `policy_node.py` | 매 step policy를 실행해 residual·그리퍼 발행 |
 | `policy.py` | actor와 탐색 노이즈 |
-| `observation.py` | step 메시지 형식과 policy 상태(최근 2초 움직임) |
+| `observation.py` | step 메시지 형식과 policy 입력(측정·목표 손 history) |
 | `vision.py` | 손목 영상 전처리와 ResNet-18 |
 | `experience.py` | step마다 특징, 상태, 사람·policy 움직임, 그리퍼를 파일에 저장 |
 | `reward.py` | 조종 시간과 반대 방향 감점(RL용, 모방만일 때는 기록용) |
 | `replay.py` | 학습 데이터 버퍼, 모방 정답 |
 | `training.py` | 모방 학습, 켜면 critic과 SAC |
-| `learner.py` | 새 데이터를 읽어 학습하고 가중치를 저장하는 프로세스 |
+| `learner.py` | 새 데이터를 읽어 쉬지 않고 학습하고 가중치를 배포하는 프로세스 |
 | `probe.py` | residual 반응 실험의 순서와 발행 |
 | `report.py` | 수신 주기, 손떨림, 지연, 추종 오차, 조종 시간, 그리퍼 변경 계산 |
 
@@ -144,8 +156,8 @@ assist 노드가 멈추면 로봇은 마지막 목표에서 정지하고 실행�
 | `state` | 측정 관절각 `joints`, EE 자세 `ee_pose` |
 | `step` | 손 기준 사람 움직임 `human`, 방아쇠 `pull`, residual 요청값과 적용값, 노이즈, 합 `total`, 누적 `offset`·`turn`, 그리퍼 `closed`·`changed_by` |
 
-`policy.jsonl`에는 step마다 policy 출력, 노이즈, 계산 시간, 영상 지연을 저장합니다.
+`policy.jsonl`에는 step마다 policy 출력, 노이즈, 계산 시간, 영상 지연, 가중치 나이를 저장합니다.
 `probe`, `policy`, `learn` 실행은 신호를 압축해(`learn`은 `step`과 학습 상태만) `reports/`에도 저장합니다.
 
-`learn` 실행은 `experience.f32`(학습 데이터), `images/`(step마다 손목 왼쪽 컬러 JPEG), `learner.jsonl`(2초마다 학습 상태)도 저장합니다.
-가중치는 `datasets/teleassist_learning/<learning.name>/`에 있습니다.
+`learn` 실행은 `experience_state169.f32`(학습 데이터, 숫자는 영상을 뺀 입력 크기), `images/`(step마다 손목 왼쪽 컬러 JPEG), `learner.jsonl`(2초마다 학습 상태)도 저장합니다.
+가중치는 `datasets/teleassist_learning/<learning.name>/`에 30초마다, 그리고 끝날 때 저장합니다. 학습 중에 넘기는 가중치는 메모리(`/dev/shm`)에만 둡니다.

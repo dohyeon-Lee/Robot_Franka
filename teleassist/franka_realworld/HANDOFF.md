@@ -1,0 +1,177 @@
+# teleassist 인수인계 (2026-12-27)
+
+로봇 PC(워크스테이션)에서 작업을 이어갈 AI 에이전트를 위한 문서입니다. **이 문서를 먼저 읽고, 3절의 할 일부터 시작하세요.**
+
+| 문서 | 내용 |
+|---|---|
+| [README.md](README.md) | 실행 방법, policy 입출력, 기록 형식, 파일별 역할 |
+| [../DESIGN.md](../DESIGN.md) | 설계와 결정. 맨 위 "2026-12-27 결정 요약"이 최신이고 아래와 다르면 위가 우선 |
+| [EXPERIMENTS.md](EXPERIMENTS.md) | 2026-12-14 실기 실험(옛 구조)의 결과와 오류 |
+| [../sim/README.md](../sim/README.md) | 가상 작업으로 학습 방식을 비교하는 시뮬레이션 |
+
+## 1. 무엇을 하는 연구인가
+
+사람이 GELLO로 Franka를 조종하는 동안 **항상 켜져 있는 작은 residual policy**가 움직임을 보태고, 조종하면서 온라인으로 학습합니다.
+
+```text
+사람 (가끔)  ── 움직임 ──┐
+                        + ──> 실제 움직임 ──> 로봇
+residual policy (항상) ──┘        │
+        ^                         └─ 다음 3 step의 실제 움직임 = 모방 정답
+        └─ 손목 영상, 현재 손, 최근 8 step의 측정 손과 목표 손
+```
+
+- 목표: task를 정하지 않은 play data로 잡기 같은 low-level 동작을 익힌 뒤, policy만 떼어 VLA나 Agent 아래에 붙이는 것.
+- 학습은 **모방만** 합니다. RL(SAC) 코드는 있지만 꺼 두었습니다(`learning.rl: false`).
+- 성공 라벨, 사람이 조종한 구간의 구분은 쓰지 않습니다. 모든 step을 똑같이 학습합니다. 사용자가 정한 방향입니다.
+
+## 2. 이번에 바뀐 것 (2026-12-27, 모두 실기 미확인)
+
+| 항목 | 이전 | 지금 |
+|---|---|---|
+| 폴더 | `teleassist/` 바로 아래 | `teleassist/franka_realworld/`. 실행도 여기서. `teleassist/sim/`은 시뮬레이션 |
+| policy 입력 | 관절각, 최근 2초 움직임의 평균 등 80개 | 측정 손 자세 9 + 측정 손 history 8 × 10 + 목표 손 history 8 × 10 = 169개 (영상 특징 512는 그대로) |
+| 학습 | step당 2번 업데이트, 2초마다 가중치 배포 | learner가 쉬지 않고 학습, 5번마다 배포. policy는 매 step 가장 새 가중치 사용 (Live Imitation, arXiv 2612.16126 방식) |
+| 학습 중 가중치 전달 | 학습 폴더의 `actor.pt` | 메모리 `/dev/shm/teleassist_<세션>.pt`. 학습 폴더에는 30초마다와 종료 때 저장 |
+| step 메시지 | `command`, `ee_pose` 포함 | 둘을 빼고 `target`(목표 손 자세)을 넣음 |
+| 학습 데이터 파일 | `experience.f32` | `experience_state169.f32`. 입력 구조가 다른 데이터는 섞이지 않음 |
+| `learning.name` | `cup_imitation` | `cup_async`. 예전 학습은 입력이 달라 이어서 쓸 수 없음 |
+| 리포트 | | `가중치 나이` 줄 추가 |
+
+- 새 step이 2초 넘게 없으면(HOME 이동, 대기) 학습을 쉽니다. 같은 데이터만 반복해 과적합하지 않게 하기 위해서입니다.
+- 모방 정답, 출력, 노이즈, 그리퍼 규칙, 작업 공간 제한, IK는 바꾸지 않았습니다.
+- 2026-12-15에 넣은 회전 출력, policy 그리퍼, 방아쇠 토글, 작업 공간 제한도 **아직 실기에서 확인하지 않았습니다.**
+
+### 서버에서 확인한 것과 못 한 것
+
+- 확인: ROS가 필요 없는 테스트 전부 통과. 가짜 ROS로 assist 노드와 policy 노드를 연결했을 때 입력 169개가 sim의 계산과 같음. 실제 learner 프로세스가 CPU에서 초당 약 230회 업데이트, 가중치 나이 중앙값 20 ms.
+- 못 함: ROS가 필요한 테스트 4개(건너뜀), 로봇, 카메라, GPU에서의 속도, 폴더를 옮긴 뒤의 UI 화면.
+
+## 3. 지금 할 일
+
+앞 단계가 통과해야 다음으로 갑니다. **3번부터는 로봇이 움직이므로 사용자가 실행합니다.**
+
+1. **로봇 없이 검사**: `cd /home/rllab2/dohyeon/Robot_Franka/teleassist/franka_realworld && ./run.sh test`
+   - 실패와 `skipped`가 없어야 합니다. 서버에서 건너뛴 4개가 바뀐 메시지로 노드가 실제 통신하는지 보는 검사입니다.
+2. **GPU 확인**: `cd /home/rllab2/dohyeon/Robot_Franka && source activate.sh && cd teleassist/franka_realworld/src && python -c "from policy import choose_device; print(choose_device())"`
+   - `cuda`가 나와야 합니다. GPU를 못 쓰면 **오류 없이 CPU로 넘어갑니다.**
+3. **`./run.sh`** (NUC에서 `~/dohyeon/start_server.sh`를 먼저 켬): policy 없이 조종감이 전과 같은지, 방아쇠를 끝까지 당길 때마다 그리퍼가 한 번씩 바뀌는지.
+4. **`./run.sh probe`**: 손 기준 세 축 이동이 맞는 방향인지. 리포트의 `residual 반응`.
+5. **`./run.sh policy`** (`noise_mm: 2`, 로봇이 스스로 조금 흔들림): 조종할 만한지, `residual 막힘`으로 작업 공간이 적절한지.
+6. **`./run.sh learn`**: 같은 작업을 10분 이상. 약 70초(1000 step) 뒤 학습이 시작되면 로봇이 policy의 판단으로도 움직이고 그리퍼를 여닫습니다.
+7. 리포트(`reports/<세션>.txt`)를 보고, 사용자에게 확인받아 커밋·push합니다.
+
+실기 전에 원인을 모른 채 남은 문제: NUC 제어기가 조종 중 멈춤(세션 `20261214_205926`), 손목 카메라 USB 끊김, GELLO 수신 공백(최대 720 ms), HOME `update_joints` 시간 초과. 자세한 내용은 EXPERIMENTS.md에 있습니다.
+
+### `learn` 리포트에서 볼 것
+
+| 항목 | 정상 / 볼 점 |
+|---|---|
+| policy 계산 | 99%가 33 ms 이하. **이번에 가장 주의할 항목**: learner가 쉬지 않고 같은 GPU를 씀 |
+| policy 누락 | 5% 이하, 영상 끊김 거의 0 |
+| policy 영상 지연 | 100 ms 이하 |
+| 가중치 나이 | 중앙값 수십 ms. 수 초면 learner가 밀리거나 멈춘 것 |
+| 모방 오차, 물체당 조종 시간 | 줄어드는지 |
+| 그리퍼 변경 | policy가 바꾼 것을 사람이 되돌린 횟수가 줄어드는지 |
+
+policy 계산이 33 ms를 넘으면 `learner.py`에서 배포할 때마다 잠깐 쉬게 해 GPU를 양보합니다. 안전 제한이나 제어 주기는 건드리지 않습니다.
+
+## 4. 반드시 지킬 것
+
+- `./run.sh`는 **시작하면 로봇을 HOME으로 움직입니다.** 로봇이 움직이는 실행은 사용자가 직접 하거나, 매번 사용자에게 확인받은 뒤에만 합니다.
+- `./run.sh test`와 `./run.sh report`는 로봇을 움직이지 않습니다.
+- 안전 제한(시작 자세 0.2 rad, HOME 허용 오차, 토픽 신선도)을 문제 해결을 위해 늘리지 않습니다. 로봇 오류를 자동으로 복구하거나 재시도하게 만들지 않습니다.
+- `.cache/gello_motion_inhibit.json` 때문에 실행이 막히면 지우지 말고 사용자에게 알립니다.
+- `collect_data/send/config.yaml`(토큰)과 `droid/droid/misc/parameters.py`(비밀번호)는 열거나 출력하지 않습니다.
+- 기존 폴더(`collect_data`, `gello_cali`, `droid`, `_support`)의 코드는 지금까지 수정하지 않았습니다. 수집 기능이 깨지지 않게 먼저 `franka_realworld` 안에서 해결합니다.
+- 사용자가 이미 거절한 방향은 다시 제안하지 않습니다: 주도권 스케줄이나 모드 전환, GELLO 조종을 EE delta로 바꾸는 것.
+- 사용자에게는 한국어로 간결하게 답합니다. 코드는 짧고 읽기 쉽게, `config.yaml`에는 사용자가 바꿀 값만 둡니다.
+- 커밋과 push는 사용자가 요청할 때만 합니다.
+
+## 5. 구조
+
+```text
+GELLO 장비 ── /gello/joint_command ──> assist_node ── /teleassist/joint_command ──> Franka 노드 ── RPC ──> NUC
+                                          ^                                           (기존 코드)
+                          /teleassist/residual (policy_node 또는 probe)
+
+record 버튼 ──> teleop_flow ── 추종 ON/OFF 토픽 ──> Franka 노드
+                           └─ HOME 요청 ── RPC ──> NUC
+```
+
+`launch.py`가 `ui.py` → HOME → `assist_node.py` → GELLO 드라이버 → Franka 노드 → `teleop_flow.py` 순서로 띄웁니다. HOME, GELLO 드라이버, Franka 노드는 기존 `gello_cali` 코드를 호출합니다.
+
+알아둘 점:
+
+- **명령은 절대 joint position**입니다. assist 노드는 residual의 누적(손 위치 차이와 회전)을 기억하고, GELLO 메시지마다 GELLO 관절에서 출발하는 IK로 명령 관절을 구합니다. 누적이 0이면 GELLO 명령을 그대로 보냅니다.
+- **Franka 노드의 입력은 ROS remap으로 바꿉니다**(`launch.py`의 `route_robot_through_assist`). 기존의 최신 값만 받는 QoS가 토픽 이름 `/gello/joint_command`를 보고 적용되기 때문에, `action_topic` 값을 바꾸면 이 QoS가 빠집니다.
+- **record 흐름은 수집기의 `EpisodeFlow`를 그대로 씁니다.** `teleop_flow.py`는 녹화 부분만 비워 둔 껍데기입니다.
+- `import main`은 `gello_cali/src/main.py`를 뜻합니다. 경로 순서는 `paths.py`에서 정하므로 `franka_realworld/src`에 `main.py`를 만들지 않습니다.
+- 추종이 꺼지면 누적과 gripper(열림)가 초기화됩니다. record로 정지하면 HOME으로 돌아갑니다.
+- GELLO 방아쇠 값은 그대로 보내지 않습니다. 끝까지 당길 때마다 gripper를 반대로 바꿉니다(`gripper.py`).
+- 기존 수집기의 `action`은 실행 명령이 아니라 사람 명령입니다. 실행 명령은 `/droid_ros/applied_action`입니다.
+
+## 6. 시뮬레이션에서 알게 된 것
+
+가상 컵 옮기기, 20분 학습, 시드 2개 평균입니다. 시드가 적어 작은 차이는 우연일 수 있습니다. 결과는 `../sim/eval/outputs/`에 있습니다.
+
+| 설정 (폴더) | 컵당 사람 조종 시간, 15~20분 | VLA 역할 1 Hz | residual만 |
+|---|---:|---:|---:|
+| 학습 전 | 9.6초 | | |
+| 순차 학습 (`imitation_sync`) | 2.9초 | 컵당 14초 | 컵당 30초 |
+| 비동기 학습 (`imitation`, 지금 방식) | 3.9초 | 15초 | 35초 |
+| 비동기, 노이즈 0 (`imitation_clean`) | 4.5초 | 15초 | 27초 |
+
+- 사람과 함께 쓸 때 컵 하나에 걸리는 전체 시간은 거의 그대로(약 12초)이고, 사람이 조종하는 시간이 줄어듭니다.
+- 학습 직후 몇 분은 오히려 나빠집니다. 실기에서도 `learn`을 켜고 2~7분은 조종이 힘들 수 있습니다.
+- 노이즈 0은 최종 성능이 비슷하고 초반이 더 나빴습니다. 그래서 **2 mm를 유지**하기로 했습니다. 배운 policy만 평가할 때는 `noise_mm: 0`으로 둡니다.
+- sim의 카메라는 물체 위치가 그대로 섞인 가짜 특징입니다. 실기는 ResNet 특징에서 위치를 읽어야 해서 더 어렵고, 데이터가 더 필요할 수 있습니다.
+
+## 7. 그다음 단계와 정한 것
+
+- 영상은 왼쪽 손목 카메라의 흑백, 고정 ResNet-18입니다. **잡기 전 정렬이 안 되면** ResNet의 평균내기 전 7×7 특징맵 → 마지막 블록만 학습 순서로 시도합니다. 컬러 원본을 저장하므로 컬러도 비교할 수 있습니다.
+- [논의 중, 미정] 실제 물리와 손목 영상이 있는 시뮬레이터 실험. 실기 전 확인용으로는 robosuite(Panda, 손목 카메라), 작업을 늘리는 용도로는 OCBench를 후보로 이야기했습니다.
+- 추종 중에 누적 residual을 자동으로 줄이지 않습니다. 어긋남이 커지면 record로 끝내고 HOME에서 다시 시작합니다. 이렇게 끊은 것은 실패가 아니라 중간에 잘린 것으로 봅니다.
+- 누적 거리에는 한도가 없고 작업 공간(`residual.workspace_m`)으로 제한합니다. 기본값은 이전 기록의 패드 중심 범위에 맞췄습니다.
+- 관절 gain은 바꾸지 않습니다. 정지 상태에서 마찰에 묻히는 2~6 mm는 policy가 배우게 합니다.
+- [미정] record로 정지할 때마다 HOME으로 가는 방식이 play data를 오래 모을 때도 좋은지.
+
+## 8. 측정값 (2026-12-14)
+
+| 측정값 | 결과 |
+|---|---|
+| GELLO 수신 주기, 최대 공백 | 20.0 Hz, 133 ms |
+| EE 모델 차이 | 0.00 mm |
+| 손떨림 99% | 1.31 mm/step. 그래서 "조종 중" 기준은 1.5 mm |
+| 로봇 지연 | 160 ms, 약 2.4 step |
+| 지연 보정 후 추종 오차 | J1~J4 0.005~0.010, J5~J7 0.015~0.027 rad |
+| policy 계산, 영상 지연 (옛 구조) | 99% 6 ms, 73 ms |
+| residual 1 / 3 / 5 mm 1회의 실제 이동 | 0.2 / 0.5 / 2.0 mm (5회 연속은 1.3 / 8.9 / 19.7 mm) |
+
+## 9. 문제가 생기면
+
+로그는 `datasets/teleassist/<날짜>/`에 있습니다.
+
+| 파일 | 내용 |
+|---|---|
+| `assist_node.log`, `policy_node.log`, `learner.log`, `teleop_flow.log`, `ui.log` | 새로 만든 프로세스의 오류 |
+| `episode_flow.json`, `ui_state.json` | 현재 상태와 오류 메시지 |
+| `teleop/<날짜>/verification_gello.log`, `verification_franka.log` | 기존 GELLO 드라이버와 Franka 노드 |
+| `signals.jsonl` | 기록된 신호 |
+
+| 증상 | 먼저 볼 곳 |
+|---|---|
+| 추종 ON인데 로봇이 안 움직임 | `ros2 topic info -v /teleassist/joint_command`에서 발행 1, 구독 1과 QoS 일치 |
+| 로봇이 늦게 따라옴 | Franka 로그에 `subscription BEST_EFFORT depth=1`이 있는지 |
+| "NUC에서 업데이트된 start_server.sh" 오류 | NUC에서 공용 `~/start_server.sh`를 켠 경우. `~/dohyeon/start_server.sh` 사용 |
+| 준비 단계에서 멈춤 | `teleop/` 아래 두 로그, 다른 record·보정 프로그램 실행 여부 |
+| UI가 안 뜸 | `ui.log`. UI는 `/usr/bin/python3`(시스템 Tk, Pillow)로 실행 |
+| UI 영상이 뚝뚝 끊김 | 작업 서버의 가상 화면에서는 두 영상을 그리는 데 약 150 ms 걸림. 로봇 PC에서도 느리면 `ui.py`의 `show_camera` 최적화. teleop과는 별도 프로세스 |
+| GELLO가 자주 끊김 | teleop을 끄고 `cd /home/rllab2/dohyeon/Robot_Franka && source activate.sh && SSH_AUTH_SOCK= python _support/tools/gello_transport_probe.py` (로봇을 움직이지 않음) |
+| "저장된 학습은 지금과 policy 입력이나 residual 한도가 다릅니다" | `config.yaml`의 `learning.name`을 새 이름으로 |
+
+### 확인하지 못한 것
+
+- NUC에 설치된 `robot.py`는 이 저장소의 `droid/droid/franka/robot.py`와 다릅니다. 저장소 사본에는 `update_teleop_pose`가 없습니다.
+- Polymetis와 Franka 자체의 관절·속도 한계. 이 저장소의 teleop 경로에는 step당 관절 변화 제한과 작업 공간 제한이 없습니다.
+- GELLO 드라이버의 필터와 발행 주기. 다른 장비에 설치돼 있습니다.

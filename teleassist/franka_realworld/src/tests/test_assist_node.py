@@ -68,7 +68,7 @@ sys.path.insert(0, {src!r})
 import tempfile
 from pathlib import Path
 import cv2, numpy as np, rclpy
-from experience import ExperienceWriter, read_experience
+from experience import FILE_NAME, ExperienceWriter, read_experience
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Bool, Float64MultiArray
 from assist_node import AssistNode
@@ -87,6 +87,8 @@ class ZeroPolicy:
         return np.zeros(7), np.ones(512)
     def reload(self):
         pass
+    def weights_age_ms(self):
+        return None
 
 session = Path(tempfile.mkdtemp())
 policy = PolicyNode(config, ZeroPolicy(), policy_log, ExperienceWriter(session))
@@ -139,7 +141,7 @@ for step in answered:
     recent = [np.add(r['output'][:6], r['noise']) for r in outputs if 0 < step['t'] - r['t'] < 0.5]
     assert any(np.allclose(step['residual_requested'], residual) for residual in recent), step
 # The learner sees one row per answer, with the residual applied at that same step.
-rows = read_experience(session / 'experience.f32')
+rows = read_experience(session / FILE_NAME)
 assert len(rows) == len(outputs) == len(list((session / 'images').iterdir()))
 applied = dict()
 for step in steps:

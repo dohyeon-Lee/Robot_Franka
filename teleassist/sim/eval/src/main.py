@@ -8,6 +8,7 @@
     outputs/<variant>/results.json   every score
     outputs/comparison.md, .png      only when there is more than one variant
 """
+import argparse
 import json
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from multiprocessing import get_context
@@ -34,8 +35,16 @@ def variants():
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Evaluate trained policies (settings: eval/config.yaml)")
+    parser.add_argument("--variant", nargs="+", help="evaluate only these folders of train/checkpoints (default: all)")
+    args = parser.parse_args()
     config = yaml.safe_load((EVAL / "config.yaml").read_text())
     found = variants()
+    if args.variant:
+        unknown = set(args.variant) - set(found)
+        if unknown:
+            raise SystemExit(f"no checkpoints for: {', '.join(sorted(unknown))}")
+        found = {name: found[name] for name in args.variant}
     if not found:
         raise SystemExit(f"No trained policy in {CHECKPOINTS}. Run ../train/run.sh first")
     filmed, film_every = config["movie_seconds"] * 15, config["movie_every_min"] * 900

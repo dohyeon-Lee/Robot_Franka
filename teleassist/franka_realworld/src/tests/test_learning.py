@@ -199,26 +199,27 @@ class LearnerTests(unittest.TestCase):
         import learner as module
         from policy import ACTOR_FILE, Actor
         with tempfile.TemporaryDirectory() as folder, patch.multiple(
-                module, MIN_TRANSITIONS=50, UPDATES_PER_STEP={"imitation": 1, "rl": 1}, BATCH_SIZE=16):
+                module, MIN_TRANSITIONS=50, BATCH_SIZE=16):
             learner, session = self.learner_session(folder, rl=False)
             folder = Path(folder)
             learner.read_new_steps()
-            self.assertFalse(learner.behind())
+            self.assertFalse(learner.ready())
 
             steps(80, seed=4).tofile(session / FILE_NAME)
             learner.read_new_steps()
             inputs = torch.ones(1, 512), torch.ones(1, learner.buffer.columns["state"].shape[1])
             self.assertFalse(learner.trainer.actor(*inputs).any())
-            while learner.behind():
+            self.assertTrue(learner.ready())
+            for _ in range(20):
                 learner.update()
-            self.assertEqual(learner.trainer.updates, learner.buffer.total - 50)
+            with patch.object(module, "IDLE_S", 0.0):    # Nothing new since then, as while waiting at HOME
+                self.assertFalse(learner.ready())
             action = learner.trainer.actor(*inputs)
             self.assertTrue(action.any())
             record = learner.report()
             self.assertIsNotNone(record["moved"])
             self.assertIn("imitation_loss", record)
             learner.save()
-            learner.publish()
 
             saved = Actor()
             saved.load_state_dict(torch.load(folder / ACTOR_FILE, weights_only=True)["actor"])
@@ -227,7 +228,7 @@ class LearnerTests(unittest.TestCase):
             later = module.Learner(config(folder), folder / "sessions/2", "cpu")
             self.assertEqual((later.trainer.updates, later.buffer.total),
                              (learner.trainer.updates, learner.buffer.total))
-            self.assertFalse(later.behind())
+            self.assertFalse(later.ready())              # Waits for the first new steps
             torch.testing.assert_close(later.trainer.actor(*inputs), action)
 
             changed = config(folder)
@@ -240,8 +241,7 @@ class LearnerTests(unittest.TestCase):
         from unittest.mock import patch
         import learner as module
         with tempfile.TemporaryDirectory() as folder, patch.multiple(
-                module, MIN_TRANSITIONS=50, CRITIC_ONLY_UPDATES=4, UPDATES_PER_STEP={"imitation": 1, "rl": 1},
-                BATCH_SIZE=16):
+                module, MIN_TRANSITIONS=50, CRITIC_ONLY_UPDATES=4, BATCH_SIZE=16):
             learner, session = self.learner_session(folder, rl=True)
             steps(80, seed=5).tofile(session / FILE_NAME)
             learner.read_new_steps()
@@ -250,9 +250,29 @@ class LearnerTests(unittest.TestCase):
                 learner.update()
             self.assertFalse(learner.trainer.actor(*inputs).any())
             self.assertIn("critic_loss", learner.metrics)
-            while learner.behind():
+            for _ in range(4):
                 learner.update()
             self.assertTrue(learner.trainer.actor(*inputs).any())
+
+    def test_policy_takes_live_weights_at_once_and_the_saved_ones_afterwards(self):
+        from policy import Policy
+        with tempfile.TemporaryDirectory() as folder:
+            learner, _ = self.learner_session(folder, rl=False)
+            live = Path(folder) / "live.pt"
+            policy = Policy("cpu", config(folder), live)
+            policy.reload()
+            self.assertEqual((policy.updates, policy.weights_age_ms()), (0, None))
+            for updates in (5, 10):
+                learner.trainer.updates = updates
+                learner.publish(live)
+                policy.reload()
+                self.assertEqual(policy.updates, updates)
+            self.assertLess(policy.weights_age_ms(), 5000)
+            learner.trainer.updates = 12
+            learner.save()
+            live.unlink()                                # The learner has finished
+            policy.reload()
+            self.assertEqual((policy.updates, policy.weights_age_ms()), (12, None))
 
 
 if __name__ == "__main__":

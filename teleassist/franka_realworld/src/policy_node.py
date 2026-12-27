@@ -20,7 +20,7 @@ from experience import ROW, ExperienceWriter
 from kinematics import FrankaArm
 from observation import (ACTION_FIELDS, ACTION_TOPIC, OBSERVATION_TOPIC, STATE_SIZE, StateHistory, largest_step,
                          pack, unpack)
-from policy import ExplorationNoise, Policy, choose_device
+from policy import ExplorationNoise, Policy, choose_device, live_file
 from vision import IMAGE_SIZE, grey_image
 
 IMAGE_TOPIC = "/droid_ros/camera/wrist_left/image_raw/compressed"
@@ -33,7 +33,7 @@ class PolicyNode(Node):
         max_step = largest_step(config)
         self.policy = policy
         self.noise = ExplorationNoise(config["policy"]["noise_mm"], max_step)
-        self.history = StateHistory(FrankaArm(), max_step)
+        self.history = StateHistory(FrankaArm())
         self.log_file = log_file
         self.experience = experience    # Only when learning
         self.previous_step = -1
@@ -62,19 +62,19 @@ class PolicyNode(Node):
             self.log(start, observation, image_age_ms=None)
             return
 
+        self.policy.reload()    # Before every decision, also in the middle of an episode
         output, feature = self.policy(grey_image(self.jpeg), state)
         noise = self.noise.step()
         self.action_pub.publish(Float64MultiArray(data=pack(
             ACTION_FIELDS, residual=output[:6], gripper=output[6], noise=noise)))
         self.log(start, observation, image_age_ms=image_age * 1000,
                  compute_ms=(time.monotonic() - start) * 1000,
-                 updates=self.policy.updates, output=output.tolist(), noise=noise.tolist())
+                 updates=self.policy.updates, weights_age_ms=self.policy.weights_age_ms(), output=output.tolist(), noise=noise.tolist())
 
-        # After the answer, so that neither of these delays the residual.
+        # After the answer, so that writing does not delay the residual.
         if self.experience is not None:
             seen = {name: observation[name] for name in ROW.names if name in observation}
             self.experience.add(self.jpeg, **seen, feature=feature, state=state)
-        self.policy.reload()
 
     def log(self, start, observation, **values):
         record = {"t": start, "step": int(observation["step"][0]), **values}
@@ -101,7 +101,7 @@ def main():
     notice = args.session / "notice.txt"
 
     notice.write_text("policy를 불러오는 중입니다. 아직 시작하지 마세요.")
-    policy = Policy(choose_device(), config)
+    policy = Policy(choose_device(), config, live_file(args.session) if config["mode"] == "learn" else None)
     policy.reload()
     compute_ms = measure_compute_ms(policy)
     if compute_ms > 1000 / config["control_hz"] / 2:

@@ -9,8 +9,10 @@
 train/run.sh                              # train/config.yaml의 모든 설정 × 시드를 학습
 train/run.sh --variant imitation          # config.yaml의 variants 중 하나만 학습
 eval/run.sh                               # 저장된 policy를 평가하고 표·그래프·영상 만들기
+eval/run.sh --variant imitation           # train/checkpoints/의 폴더 중 하나만 평가
 ```
 
+학습은 실시간이라 20분 분량이면 실제로 20분 걸립니다(시드는 동시에 돎).
 학습은 `train/checkpoints/<설정>/`에 체크포인트를 남기고, 평가는 그곳의 모든 설정을 읽어 `eval/outputs/<설정>/`에 결과를 씁니다.
 설정 이름은 `imitation`(모방만), `imitation_rl`(모방 + RL), `rl`(RL만)입니다. 다시 학습하면 그 설정의 체크포인트를 덮어씁니다.
 `cpu_refactor` Slurm 할당이 있으면 자동으로 그 안에서 실행합니다. GPU는 쓰지 않습니다.
@@ -18,7 +20,7 @@ eval/run.sh                               # 저장된 policy를 평가하고 표
 | 위치 | 내용 |
 |---|---|
 | `train/config.yaml` | 학습 길이, 시드, 학습할 설정 |
-| `train/src/` | `world.py` 컵·접시·로봇·사람 / `observation.py` policy 입력 / `agent.py` actor·critic·학습 식 / `learn.py` 보상·기억·학습 순서 |
+| `train/src/` | `world.py` 컵·접시·로봇·사람 / `observation.py` policy 입력 / `agent.py` actor·critic·학습 식 / `learn.py` 보상·기억, 조종 루프와 learner |
 | `train/checkpoints/<설정>/seed<n>.pt` | 체크포인트 (학습이 만듦, git 제외) |
 | `eval/config.yaml` | 평가 길이, 영상 길이 |
 | `eval/src/` | `evaluate.py` 저장된 policy 하나 평가 / `draw.py` 표와 그림 |
@@ -47,6 +49,20 @@ eval/run.sh                               # 저장된 policy를 평가하고 표
 - 출력: 손 좌표 이동 3 + 회전 3 (step당 5 mm, 2도까지) + 그리퍼 1
 - 모방: 다음 3 step 실제 움직임 평균(노이즈 제외), 그리퍼는 3 step 뒤 상태. 사람이 2초 안에 되돌린 그리퍼 변경은 고쳐서 모방
 - RL (켜면 모방 위에 더함): SAC, r = −(사람이 움직였거나 트리거를 당김) − 0.5 · (사람이 residual을 되돌린 정도), γ 0.97
+
+## 학습 순서 (비동기, Live Imitation 방식)
+
+프로세스 두 개가 서로 기다리지 않고 동시에 돕니다.
+
+- **조종 루프**: 실시간 15 Hz. 매 step 가장 새 가중치를 가져와 움직이고(에피소드 도중에도 바뀜), 그 step을 learner로 보냅니다.
+- **learner**: 처음 1000 step(약 70초)이 모이면 시작해 쉬지 않고 학습합니다. 5번 업데이트할 때마다 가중치를 배포하고 새 step을 받습니다.
+- step당 업데이트 횟수는 정해져 있지 않고 컴퓨터 속도에 달려 있습니다. 그래서 같은 시드도 결과가 조금씩 다릅니다.
+- 학습 로그의 `weights … ms old`는 조종에 쓴 가중치가 배포된 지 얼마나 됐는지, `late steps`는 15 Hz를 못 지킨 step의 비율입니다. `late steps`가 크면 CPU가 부족한 것입니다.
+
+실제 로봇 코드(`../franka_realworld/`)도 같은 방식입니다. 거기서는 추종을 멈춘 동안 학습을 쉽니다.
+
+논문과 다른 점: 논문은 성공한 에피소드가 끝나야, 그중 사람이 조종한 step만 학습합니다. 여기서는 구분 없이 모든 step을 바로 학습합니다.
+논문은 action chunk를 쓰지만 여기서는 매 step 하나씩 냅니다.
 
 ## 사람과 평가
 

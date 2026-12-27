@@ -14,7 +14,7 @@ ROW = np.dtype([
     *((name, np.float32, FIELDS[name]) for name in ("human", "residual", "noise", "total")),
     *((name, np.float32) for name in ("pull", "closed", "changed_by")),
 ])
-FILE_NAME = "experience.f32"
+FILE_NAME = f"experience_state{STATE_SIZE}.f32"    # Rows of another policy input are never mixed in
 
 
 class ExperienceWriter:

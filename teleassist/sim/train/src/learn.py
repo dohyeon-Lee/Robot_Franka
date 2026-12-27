@@ -1,11 +1,22 @@
 """Online learning while the scripted human steers. The actor is kept every `save_every` steps.
 
+Asynchronous, after Live Imitation (arXiv 2612.16126). Two processes run side by side:
+    control loop  drives at 15 Hz in real time, sends every step to the learner and takes the newest
+                  weights before every decision, also in the middle of an episode
+    learner       trains without pause on all steps so far and publishes after every few updates
+How many updates one step gets therefore depends on the speed of the machine.
+
 Reward, as on the robot:  r = -(human moved or pulled the trigger) - 0.5 * opposition
 """
+from queue import Empty
+import time
+
 import numpy as np
 import torch
+from torch.multiprocessing import get_context
+from torch.nn.utils import parameters_to_vector, vector_to_parameters
 
-from agent import GAMMA, RETURN_RANGE, Agent, decide
+from agent import GAMMA, RETURN_RANGE, Actor, Agent, decide
 from observation import Observer
 from world import EPISODE_STEPS, MAX_STEP, World, limit
 
@@ -15,7 +26,9 @@ UNDO_STEPS = 30               # A gripper change the human reverts within 2 s wa
 OPPOSITION_WEIGHT = 0.5
 MOVING = (0.0015, np.radians(0.5))    # Human motion per step that counts as steering
 WARMUP, CRITIC_ONLY, BATCH = 1000, 500, 256
-UPDATES_PER_STEP = {"imitation": 2, "rl": 4}    # As on the robot: 2 actor updates per step either way
+STEP_S = 1 / 15
+UPDATES_PER_PUBLISH = 5       # As in the paper
+LEARNER_THREADS = 2
 
 
 def steered(result):
@@ -45,7 +58,8 @@ class Memory:
     """Rows in time order. Transition i: observation i, action in row i+1, judged by rows i+2 and later."""
 
     def __init__(self, capacity):
-        self.count, self.choices = 0, []
+        self.count = self.ready = 0
+        self.choices = np.zeros(capacity, int)    # The first `ready` are transitions to learn from
         self.observation = np.zeros((capacity, Observer.size), np.float32)
         self.human, self.action, self.wanted = np.zeros((3, capacity, 7), np.float32)
         self.episode, self.reward = np.zeros((2, capacity), np.float32)
@@ -73,7 +87,8 @@ class Memory:
         decision = i - LOOKAHEAD - 1
         if decision >= 0 and self.episode[decision] == episode:
             self.reward[decision] = self.judge(decision)
-            self.choices.append(decision)
+            self.choices[self.ready] = decision
+            self.ready += 1
 
     def judge(self, i):
         after, residual = self.human[i + 2:i + 2 + LOOKAHEAD], self.action[i + 1]
@@ -87,7 +102,7 @@ class Memory:
         return -(moved + OPPOSITION_WEIGHT * opposed)
 
     def sample(self, random):
-        i = np.array(self.choices)[random.integers(len(self.choices), size=BATCH)]
+        i = self.choices[random.integers(self.ready, size=BATCH)]
         wanted = np.mean([self.wanted[i + 1 + k] for k in range(IMITATE_AHEAD)], axis=0)
         wanted[:, 6] = self.wanted[i + IMITATE_AHEAD, 6]
         scale = (1 - GAMMA) * RETURN_RANGE / (1 + OPPOSITION_WEIGHT)
@@ -97,38 +112,104 @@ class Memory:
         return {name: torch.from_numpy(np.asarray(value, np.float32)) for name, value in batch.items()}
 
 
-def train(settings, steps, save_every, seed, report=print):
-    """Returns the saved actors: [{"step", "trust", "actor"}], the first one before any learning."""
+class Policy:
+    """The newest actor weights, in memory shared by the control loop and the learner."""
+
+    def __init__(self, context, actor):
+        self.lock = context.Lock()
+        self.weights = parameters_to_vector(actor.parameters()).detach().clone().share_memory_()
+        self.updates = torch.zeros((), dtype=torch.int64).share_memory_()
+        self.time = torch.zeros((), dtype=torch.float64).share_memory_()    # When they were published
+
+    def publish(self, agent):
+        weights = parameters_to_vector(agent.actor.parameters()).detach()
+        with self.lock:
+            self.weights.copy_(weights)
+            self.updates.fill_(agent.updates)
+            self.time.fill_(time.monotonic())
+
+    def load(self, actor):
+        """Returns how many updates the weights have had and how old they are (s)."""
+        with self.lock:
+            vector_to_parameters(self.weights.clone(), actor.parameters())
+            return int(self.updates), time.monotonic() - float(self.time)
+
+
+def learn(settings, capacity, seed, steps, policy, ready):
+    """The learner process: never waits for the control loop, which never waits for it."""
     torch.manual_seed(seed)
-    torch.set_num_threads(2)
+    torch.set_num_threads(LEARNER_THREADS)
+    random = np.random.default_rng(seed)
+    agent = Agent(Observer.size, settings["imitation"], settings["rl"])
+    memory = Memory(capacity)
+    ready.set()
+    while True:
+        try:
+            while True:
+                memory.add(*steps.get(block=memory.ready <= WARMUP))
+        except Empty:
+            pass
+        for _ in range(UPDATES_PER_PUBLISH):
+            # With RL the critic learns alone first, so the actor does not follow an untrained critic.
+            agent.update(memory.sample(random), train_actor=not settings["rl"] or agent.updates >= CRITIC_ONLY)
+        policy.publish(agent)
+
+
+def train(settings, steps, save_every, seed, report=print):
+    """The control loop, in real time. Returns the saved actors: [{"step", "trust", "updates", "actor"}],
+    the first one before any learning."""
+    torch.manual_seed(seed)
+    torch.set_num_threads(1)
     random = np.random.default_rng(seed)
     world, noise = World(seed), Noise(random, settings["noise_mm"])
     observer = Observer(world)
-    agent = Agent(Observer.size, settings["imitation"], settings["rl"])
-    memory = Memory(steps + 1)
-    saved, episode, steering = [], 0, 0
-    updates_per_step = UPDATES_PER_STEP["rl" if settings["rl"] else "imitation"]
-    observation = observer.vector(world)
-    for count in range(steps + 1):
-        if count % save_every == 0:
-            actor = {name: value.clone() for name, value in agent.actor.state_dict().items()}
-            saved.append({"step": count, "trust": float(world.human.trust), "actor": actor})
-            if count:
-                report(count, steering / save_every, world.human.trust)
-            steering = 0
-        if count and count % EPISODE_STEPS == 0:
-            world.reset()
-            observer.clear(world)
-            episode += 1
-            observation = observer.vector(world)
-        residual, gripper = decide(agent.actor, observation)
-        wiggle = noise.step()
-        result = world.step(residual + wiggle, gripper)
-        steering += steered(result)
-        observer.add(world)
+    actor = Actor(Observer.size)
+
+    context = get_context("spawn")
+    queue, policy, ready = context.Queue(), Policy(context, actor), context.Event()
+    learner = context.Process(target=learn, args=(settings, steps + 1, seed, queue, policy, ready), daemon=True)
+    learner.start()
+    try:
+        while not ready.wait(1):                # Starting a process takes a while; drive only then
+            if not learner.is_alive():
+                raise RuntimeError("the learner process did not start")
+        saved, episode, steering, ages, late = [], 0, 0, [], 0
         observation = observer.vector(world)
-        memory.add(observation, result, wiggle, episode)
-        while len(memory.choices) > WARMUP and agent.updates < updates_per_step * (len(memory.choices) - WARMUP):
-            # With RL the critic learns alone first, so the actor does not follow an untrained critic.
-            agent.update(memory.sample(random), train_actor=not settings["rl"] or agent.updates >= CRITIC_ONLY)
-    return saved
+        due = time.monotonic()
+        for count in range(steps + 1):
+            updates, age = policy.load(actor)
+            if updates:
+                ages.append(age)
+            if count % save_every == 0:
+                weights = {name: value.clone() for name, value in actor.state_dict().items()}
+                saved.append({"step": count, "trust": float(world.human.trust), "updates": updates, "actor": weights})
+                if count:
+                    report(count, steering / save_every, world.human.trust, updates,
+                           np.median(ages) if ages else None, late / save_every)
+                steering, ages, late = 0, [], 0
+                if not learner.is_alive():
+                    raise RuntimeError("the learner process stopped")
+            if count and count % EPISODE_STEPS == 0:
+                world.reset()
+                observer.clear(world)
+                episode += 1
+                observation = observer.vector(world)
+            residual, gripper = decide(actor, observation)
+            wiggle = noise.step()
+            result = world.step(residual + wiggle, gripper)
+            steering += steered(result)
+            observer.add(world)
+            observation = observer.vector(world)
+            queue.put((observation, result, wiggle, episode))
+
+            due += STEP_S
+            left = due - time.monotonic()
+            if left > 0:
+                time.sleep(left)
+            else:                               # Go on from now instead of rushing to catch up
+                late, due = late + 1, time.monotonic()
+        return saved
+    finally:
+        queue.cancel_join_thread()
+        learner.terminate()
+        learner.join()

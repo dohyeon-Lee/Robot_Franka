@@ -5,9 +5,9 @@
 | | Time per cup (s) (lower is better) | Steering per cup (s) (lower is better) | Share of time steered (lower is better) | Human trust | Offset |
 |---|---:|---:|---:|---:|---:|
 | Before learning | 10.9 | 9.6 | 88% | 0% | 0 cm |
-| **After learning** | 12.1 | 2.6 | 22% | 56% | 18 cm |
-| seed 0 | 12.1 | 2.7 | 22% | 59% | 18 cm |
-| seed 1 | 12.0 | 2.6 | 21% | 54% | 18 cm |
+| **After learning** | 12.3 | 3.8 | 31% | 57% | 18 cm |
+| seed 0 | 12.0 | 3.4 | 28% | 56% | 18 cm |
+| seed 1 | 12.7 | 4.3 | 34% | 58% | 18 cm |
 
 - Time per cup: evaluation time over cups placed, so the time until each success. The main score (no cup at all counts as the whole evaluation).
 - Steering per cup: seconds in which the human moved the arm or pulled the trigger, per cup placed.
@@ -21,9 +21,9 @@ Every n steps the planner gives the right motion and gripper for that moment, wi
 
 | Planner | Time per cup (lower is better) | Gripper fixes per cup | Offset |
 |---|---:|---:|---:|
-| every 5 steps (3 Hz) | 28 s | 3.0 | 16 cm |
-| every 15 steps (1 Hz) | 120 s | 20.0 | 21 cm |
-| never (residual alone) | 120 s | 0.0 | 17 cm |
+| every 5 steps (3 Hz) | 37 s | 3.0 | 18 cm |
+| every 15 steps (1 Hz) | 24 s | 2.1 | 20 cm |
+| never (residual alone) | 120 s | 0.0 | 19 cm |
 
 - Gripper fixes per cup: trigger pulls by the planner per cup placed; 2 means the planner did every close and open itself.
 
@@ -33,8 +33,8 @@ Every n steps the planner gives the right motion and gripper for that moment, wi
 
 | Planner | Time per cup (lower is better) | Gripper fixes per cup | Offset |
 |---|---:|---:|---:|
-| every 5 steps (3 Hz) | 11 s | 2.6 | 14 cm |
-| every 15 steps (1 Hz) | 14 s | 2.1 | 18 cm |
-| never (residual alone) | 30 s | 0.0 | 19 cm |
+| every 5 steps (3 Hz) | 10 s | 2.7 | 14 cm |
+| every 15 steps (1 Hz) | 15 s | 2.0 | 17 cm |
+| never (residual alone) | 35 s | 0.0 | 21 cm |
 
 - Gripper fixes per cup: trigger pulls by the planner per cup placed; 2 means the planner did every close and open itself.

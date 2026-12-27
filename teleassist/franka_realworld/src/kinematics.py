@@ -1,12 +1,13 @@
 """Franka forward kinematics and Jacobian, read from DROID's own arm model."""
-from pathlib import Path
 import xml.etree.ElementTree as ET
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from paths import WORKSPACE
+
 GRIPPER_LENGTH_M = 0.15    # Flange to the middle of the Robotiq 2F-85 pads (model value, 0.142 to 0.155)
-MODEL = Path(__file__).resolve().parents[2] / "droid/droid/robot_ik/franka/fr3.xml"
+MODEL = WORKSPACE / "droid/droid/robot_ik/franka/fr3.xml"
 
 
 class FrankaArm:
