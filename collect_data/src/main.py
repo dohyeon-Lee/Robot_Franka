@@ -218,7 +218,10 @@ def worker(config_path, session):
     def status(state):
         last_state[0] = state
         write_json(session/'status.json', {'following': state.enabled,
-            'blocked': state.blocked_start,
+            'blocked': state.blocked_start, 'j2_pending': state.j2_pending,
+            'j2_confirmed': state.j2_confirmed,
+            'j2_home_deg': math.degrees(settings['calibration']['reference_joints_rad'][1]) if state.j2_pending else None,
+            'j2_deg': math.degrees(state.latest['GELLO'][0][1]) if state.j2_pending else None,
             'aligned': state.fresh() and max(abs(x) for x in state.joint_difference()) <= settings['verification']['max_start_joint_error_rad'],
             'display': state.display(), 'wall_ns': time.time_ns(),
             'collection':json.loads((session/'episode_flow.json').read_text()) if (session/'episode_flow.json').exists() else {}})
@@ -370,7 +373,7 @@ def run(config_path):
             console = CollectorConsole(collector, session/'collector.log')
             console.start()
             write_json(session/'ui_state.json', {'phase':'collector_starting'})
-            last_status = (False, False, None)
+            last_status = None
             finishing = ui_warned = collector_ready = False
             while collector.poll() is None:
                 if interrupted[0]:
@@ -393,7 +396,7 @@ def run(config_path):
                     ui_warned = True
                     print('Camera UI closed. Press Enter in the terminal to exit. See '+str(session/'ui.log'),flush=True)
                 status = json.loads((session/'status.json').read_text())
-                key = (status['following'], status['blocked'], status['aligned'] if status['blocked'] else None)
+                key = (status['following'], status.get('j2_pending'), status['blocked'], status['aligned'] if status['blocked'] else None)
                 if key != last_status:
                     print('\n'+status['display'], flush=True)
                     last_status = key

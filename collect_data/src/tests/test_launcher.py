@@ -126,7 +126,7 @@ class LauncherTests(unittest.TestCase):
     def test_worker_reuses_existing_verify_workflow_without_recalibration(self):
         events=[]
         settings={'verification':{'max_start_joint_error_rad':.2}}
-        state=SimpleNamespace(enabled=False,blocked_start=False,fresh=lambda:True,
+        state=SimpleNamespace(enabled=False,blocked_start=False,j2_pending=False,j2_confirmed=False,fresh=lambda:True,
                               joint_difference=lambda:[0]*7,display=lambda:'Following: OFF')
         def workflow_run(gello_settings, mode, verifier):
             events.append(mode)

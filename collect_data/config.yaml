@@ -12,6 +12,7 @@ pipeline:
 # false disables both J1 and J2 hold. true restores the original hold behavior.
 gello_arm_hold:
   j1_enabled: false
+  # Support J2 near the calibrated HOME pose before launch.
   j2_enabled: true
   # Measured J2 Goal Current was 100. Halve only the RAM current limit.
   j2_goal_current_raw: 50

@@ -363,6 +363,12 @@ class Window:
         if busy!=self.busy:
             self.bar.start(12) if busy else self.bar.stop();self.busy=busy
         note='Align GELLO, then press Record to start following and recording.' if phase=='running' and p.episode is None else p.note
+        if phase=='running' and status.get('j2_pending'):
+            self.phase.configure(text='Align J2')
+            note=(f"J2 {status['j2_deg']:+.1f} deg. Guide to {status['j2_home_deg']:+.1f} deg "
+                  "and hold within 2 deg for 0.5 s. J2 torque will engage automatically.")
+        elif phase=='running' and status.get('j2_confirmed') and p.episode is None:
+            note='J2 HOME hold ON. Align all joints before pressing Record.'
         if phase=='running' and p.saving and not p.recording:
             capacity=self.cfg.get('saving',{}).get('max_pending_episodes',3)
             enabled=self.cfg.get('saving',{}).get('enabled',True)

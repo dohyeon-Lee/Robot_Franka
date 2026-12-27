@@ -43,11 +43,9 @@ cd ~/dohyeon/Robot_Franka/gello_cali
 
 기존 `calibrate_offsets.py`의 드라이버와 snap 함수를 사용하고, 그 스크립트가 안내하는 HOME 보정량을 더합니다. 결과의 `joint_offsets_deg`는 데모 YAML과 같은 **절대 offset**입니다. `user trim`을 절대 offset으로 사용하지 않습니다. 이전 성공 기록의 절대 offset 숫자는 바꾸지 않고 저장 형식만 맞췄습니다.
 
-전원 재시작으로 J3..J7의 누적 엔코더 회전 수가 바뀌면, 시작할 때만 원시값을 읽어 저장된 HOME 기준에 가장 가까운 정수 바퀴(360°)를 선택합니다. 개인 임시 YAML의 해당 offset에만 정수 바퀴를 더합니다. 저장된 보정 파일과 미세 보정량은 그대로 유지합니다. 같은 실행 중에는 offset을 고정하므로 ±180° 경계를 지나도 각도를 접지 않습니다. 90° snap으로 다시 보정하는 처리가 아닙니다.
+Support GELLO and keep its travel clear. J2 starts passive. Guide it to the calibrated HOME angle (normally −36°) and stay within 2° for 0.5 seconds. Wait for `J2 HOME hold ON` before pressing Record. No automatic J2 sweep is requested. The existing seven-joint alignment check still applies.
 
-시작할 때 GELLO를 보정한 HOME 근처에 두고 손으로 받쳐주세요. HOME 기준 ±180° 근처에서는 어느 회전 수인지 구별하기 어려워 추측하지 않고 중단합니다. `startup_turn_alignment.max_reference_distance_deg`는 이 기준 선택용이며 로봇의 관절/속도 한도를 바꾸지 않습니다. 매 실행의 선택 결과는 검증 세션의 `startup_alignment.json`에 저장합니다. 전원 차단을 추종 중에 수행하는 것은 이 시작 절차의 적용 범위가 아닙니다.
-
-회전 수 복원을 위해 기존 보정 드라이버로 토크 OFF 상태에서 한 번 읽고 닫은 뒤, 기존 설치 드라이버를 실행합니다. J1/J2는 기존 초기화 과정이 작동 모드와 0° hold를 설정하므로 offset을 변경하지 않습니다. J1/J2와 그리퍼의 hold 동작은 그대로입니다. 이전의 45° hold 이동 제한은 사용하지 않습니다. 캘리브레이션 중 손으로 자세를 맞추기 위한 토크 해제와, 종료 시 토크 해제도 유지합니다.
+The startup check compensates for whole encoder turns on J2 (with HOME hold) and J3 through J7. Only temporary offsets change. The saved calibration and the Record alignment check remain unchanged.
 
 ## 준비된 검증 동작
 
