@@ -133,6 +133,7 @@ class AssistNode(Node):
         previous_hand, previous_target = self.previous or (gello_hand, target)
         self.previous = gello_hand, target
         values = dict(
+            target=np.append(target[0], rotation_vector(target[1])),
             offset=self.offset.position, turn=rotation_vector(self.offset.turn),
             human=motion(previous_hand, gello_hand, previous_target[1]), pull=np.array(float(pull)),
             residual=residual, noise=action["noise"] * applied_share(residual, requested),
@@ -143,7 +144,7 @@ class AssistNode(Node):
 
         # The policy answers this with the residual for the next control step.
         self.observation_pub.publish(Float64MultiArray(data=pack(
-            step=self.step, joints=self.joints, target=np.append(target[0], rotation_vector(target[1])), **values)))
+            step=self.step, joints=self.joints, **values)))
         self.step += 1
 
     def log(self, kind, **values):

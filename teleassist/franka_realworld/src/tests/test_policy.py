@@ -5,7 +5,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from kinematics import FrankaArm
-from observation import FIELDS, HISTORY, STATE_SIZE, StateHistory, pack, unpack
+from observation import FIELDS, STATE_SIZE, current_state, pack, unpack
 
 HAS_TORCH = all(importlib.util.find_spec(name) for name in ("torch", "torchvision", "cv2"))
 HOME = np.array([0.0, -0.6283, 0.0, -2.5133, 0.0, 1.8850, 0.0, 0.0])
@@ -28,59 +28,63 @@ class ObservationTests(unittest.TestCase):
         np.testing.assert_allclose(values["joints"], HOME)
         self.assertEqual(sum(map(len, values.values())), sum(FIELDS.values()))
 
-    def test_histories_are_seen_from_the_measured_hand_newest_first(self):
-        history = StateHistory(FrankaArm())
-        first = history.add(observation())
-        self.assertEqual((first.shape, first.dtype), ((STATE_SIZE,), np.float32))
-        measured, target = first[9:].reshape(2, HISTORY, 10)
-        np.testing.assert_allclose(measured, [[0] * 9 + [1]] * HISTORY, atol=1e-5)       # The past is the present
-        np.testing.assert_allclose(target, [[0] * 9 + [-1]] * HISTORY, atol=1e-5)
+    def test_current_pose_and_measured_opening(self):
+        arm = FrankaArm()
+        joints = HOME.copy()
+        joints[7] = 0.25
+        state = current_state(arm, observation(joints=joints), MAX_STEP)
+        self.assertEqual((state.shape, state.dtype), ((17,), np.float32))
+        position, matrix = arm.hand(joints[:7])
+        np.testing.assert_allclose(state[:3], (position - [0.5, 0, 0.25]) / 0.2, atol=1e-6)
+        np.testing.assert_allclose(state[3:9], matrix[:, :2].ravel(), atol=1e-6)
+        self.assertEqual(state[9], 0.75)
+        self.assertEqual(current_state(arm, observation(), MAX_STEP)[9], 1)
+        self.assertEqual(current_state(arm, observation(joints=np.r_[HOME[:7], 1.0]), MAX_STEP)[9], 0)
+        np.testing.assert_array_equal(current_state(arm, observation(joints=joints), MAX_STEP), state)
 
-        moved = HOME + np.array([0.02] + [0] * 6 + [1.0])                                # Turned about the base, closed
-        state = history.add(observation(step=1, joints=moved, ahead=[0.01, 0, 0], closed=1.0))
-        measured, target = state[9:].reshape(2, HISTORY, 10)
-        np.testing.assert_allclose(measured[0], [0] * 10, atol=1e-5)
-        np.testing.assert_allclose(target[0], [0.5] + [0] * 8 + [1], atol=1e-5)          # 1 cm ahead, closing
-        before, now = (FrankaArm().hand(joints[:7]) for joints in (HOME, moved))
-        for row, gripper in ((measured[1], 1), (target[1], -1)):                         # Where the hand was
-            np.testing.assert_allclose(row[:3], now[1].T @ (before[0] - now[0]) / 0.02, atol=1e-5)
-            turn = now[1].T @ before[1]
-            np.testing.assert_allclose(row[3:9], (turn[:, :2] - np.eye(3)[:, :2]).ravel() / 0.1, atol=1e-5)
-            self.assertEqual(row[9], gripper)
 
-        history.reset()
-        np.testing.assert_allclose(history.add(observation()), first, atol=1e-6)
+    def test_last_action_is_only_the_completed_step_including_applied_noise(self):
+        arm = FrankaArm()
+        obs = observation(step=3, closed=1.0)
+        obs["total"] = MAX_STEP * [1.2, -0.5, 0.0, 0.1, -0.2, 0.3]
+        obs["noise"] = MAX_STEP * 0.25
+        obs["residual"] = MAX_STEP * 0.75
+        state = current_state(arm, obs, MAX_STEP)
+        np.testing.assert_allclose(state[10:], [1.2, -0.5, 0, 0.1, -0.2, 0.3, 1])
+        self.assertEqual(state[9], 1)  # Measured open, commanded closed.
+        obs["step"][0] = 0
+        obs["closed"][0] = 0
+        np.testing.assert_array_equal(current_state(arm, obs, MAX_STEP)[10:], [0]*6 + [-1])
 
 
 @unittest.skipUnless(HAS_TORCH, "torch, torchvision or cv2 is not installed here")
 class PolicyTests(unittest.TestCase):
-    def test_wrist_image_is_grey_padded_and_square(self):
+    def test_wrist_image_preserves_rgb_and_aspect(self):
         import cv2
-        from vision import grey_image
-        jpeg = cv2.imencode(".jpg", np.full((720, 1280, 3), 200, np.uint8))[1].tobytes()
-        grey = grey_image(jpeg)
-        self.assertEqual((grey.shape, grey.dtype), ((224, 224), np.uint8))
-        self.assertEqual(grey[:49].max(), 0)               # 224 x 126 view, so 49 black rows each side
-        np.testing.assert_allclose(grey[51:173], 200, atol=2)
+        from wrist_image import rgb_image
+        bgr = np.full((720, 1280, 3), [12, 80, 200], np.uint8)
+        rgb = rgb_image(cv2.imencode(".jpg", bgr)[1].tobytes())
+        self.assertEqual((rgb.shape, rgb.dtype), ((180, 320, 3), np.uint8))
+        np.testing.assert_allclose(rgb, np.full_like(rgb, [200, 80, 12]), atol=2)
         with self.assertRaises((ValueError, cv2.error)):
-            grey_image(b"broken")
+            rgb_image(b"broken")
 
     def test_untrained_policy_outputs_exactly_zero_but_can_learn(self):
         import torch
         from policy import Actor, choose_device, Policy
         policy = Policy(choose_device(), CONFIG)
         policy.reload()    # No weights yet
-        grey = np.random.default_rng(0).integers(0, 255, (224, 224), np.uint8)
+        rgb = np.random.default_rng(0).integers(0, 255, (180, 320, 3), np.uint8)
         state = np.ones(STATE_SIZE, np.float32)
-        residual, feature = policy(grey, state)
-        np.testing.assert_array_equal(residual, np.zeros(7))
-        self.assertEqual(feature.shape, (512,))
+        residual = policy(rgb, state)
+        np.testing.assert_array_equal(residual, np.zeros((5, 7)))
         self.assertFalse(any(p.requires_grad for p in policy.encoder.parameters()))
 
         torch.nn.init.constant_(policy.actor.output.bias, 10.0)    # Every output at its maximum
-        np.testing.assert_allclose(policy(grey, state)[0], np.append(MAX_STEP, 1), rtol=1e-6)
+        np.testing.assert_allclose(policy(rgb, state), np.tile(np.append(MAX_STEP, 1), (5, 1)), rtol=1e-6)
 
         actor = Actor()
+        self.assertEqual(actor.layers[0].in_features, 529)
         actor(torch.ones(2, 512), torch.ones(2, STATE_SIZE)).sum().backward()
         self.assertGreater(actor.output.weight.grad.abs().sum(), 0)
 
@@ -100,7 +104,8 @@ class PolicyTests(unittest.TestCase):
         from policy import check_settings, fixed_settings
         settings = fixed_settings(CONFIG)
         check_settings({"settings": settings}, CONFIG)
-        for saved in ({"settings": settings | {"max_step_mm": 3.0}}, {"settings": settings | {"state_size": 80}},
+        for saved in ({"settings": settings | {"state_size": 10}},
+                      {"settings": settings | {"max_step_mm": 3.0}}, {"settings": settings | {"state_size": 169}},
                       {"residual": {"max_step_mm": 5.0, "max_step_deg": 2.0}}):    # The last one: an old file
             with self.assertRaises(ValueError):
                 check_settings(saved, CONFIG)

@@ -8,9 +8,10 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from policy import Actor
+from policy import build_model
 
 LEARNING_RATE = 3e-4
+ENCODER_LR = 3e-5
 SATURATION = 1.5    # Outputs beyond this (before tanh) are pushed back, so they can still change
 
 
@@ -25,12 +26,15 @@ def normalise_weights(network):
 
 class Trainer:
     def __init__(self, device):
-        self.actor = Actor().to(device)
-        self.optimizer = torch.optim.Adam(self.actor.parameters(), lr=LEARNING_RATE)
+        self.encoder, self.actor, self.flat = build_model(device)
+        self.optimizer = torch.optim.Adam([
+            {"params": self.encoder.parameters(), "lr": ENCODER_LR},
+            {"params": self.actor.parameters(), "lr": LEARNING_RATE},
+        ])
         self.updates = 0
 
     def update(self, batch):
-        raw = self.actor.raw(batch["feature"], batch["state"])
+        raw = self.actor.raw(self.encoder(batch["rgb"]), batch["state"])
         action = torch.tanh(raw)
         imitation = F.mse_loss(action, batch["wanted"].clamp(-1, 1))
         loss = imitation + 0.01 * F.relu(raw.abs() - SATURATION).square().sum(-1).mean()
@@ -39,12 +43,14 @@ class Trainer:
         self.optimizer.step()
         normalise_weights(self.actor)
         self.updates += 1
-        return {"imitation_loss": imitation.detach(), "action_size": action[:, :3].detach().norm(dim=-1).mean()}
+        return {"imitation_loss": imitation.detach(), "action_size": action[..., :3].detach().norm(dim=-1).mean()}
 
     def state_dict(self):
-        return {"actor": self.actor.state_dict(), "optimizer": self.optimizer.state_dict(), "updates": self.updates}
+        return {"encoder": self.encoder.state_dict(), "actor": self.actor.state_dict(),
+                "optimizer": self.optimizer.state_dict(), "updates": self.updates}
 
     def load_state_dict(self, state):
+        self.encoder.load_state_dict(state["encoder"])
         self.actor.load_state_dict(state["actor"])
         self.optimizer.load_state_dict(state["optimizer"])
         self.updates = state["updates"]

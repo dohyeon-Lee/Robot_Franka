@@ -162,14 +162,17 @@ def policy_summary(session, step):
     used = [record for record in records if "compute_ms" in record]
     if not used:
         return ["policy            실행된 step이 없음"]
-    compute = np.array([record["compute_ms"] for record in used])
-    image_age = np.array([record["image_age_ms"] for record in used])
-    weights_age = [record["weights_age_ms"] for record in used if record.get("weights_age_ms") is not None]
+    queries = [record for record in used if record.get("chunk_index", 0) == 0]
+    compute = np.array([record["compute_ms"] for record in (queries or used)])
+    stale = sum(record.get("image_age_ms") is None for record in records)
+    late = sum(record.get("late", False) for record in records)
+    image_age = np.array([record["image_age_ms"] for record in (queries or used)])
+    weights_age = [record["weights_age_ms"] for record in (queries or used) if record.get("weights_age_ms") is not None]
     by_policy, by_human, reverted = gripper_changes(step)
     return [
         f"policy 계산       중앙값 {np.median(compute):.0f}, 99% {np.percentile(compute, 99):.0f} ms",
         f"policy 영상 지연  중앙값 {np.median(image_age):.0f}, 99% {np.percentile(image_age, 99):.0f} ms",
-        f"policy 누락       step의 {np.mean(~step['residual_received']):.1%}, 영상 끊김 {len(records) - len(used)} step",
+        f"policy 누락       step의 {np.mean(~step['residual_received']):.1%}, 영상 끊김 {stale} step, 지연 폐기 {late} step",
         *([f"가중치 나이       중앙값 {np.median(weights_age):.0f}, 99% {np.percentile(weights_age, 99):.0f} ms"]
           if weights_age else []),
         f"residual 막힘     움직이려 한 step의 {blocked_ratio(step):.1%} (작업 공간·관절 한계)",

@@ -1,6 +1,5 @@
 """Cameras, GELLO alignment and following state. Only displays; never commands the robot."""
 import argparse
-import io
 import json
 import math
 from pathlib import Path
@@ -8,27 +7,42 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
+import cv2
 from PIL import Image, ImageTk
 
+from wrist_image import HEIGHT, WIDTH, IMAGE_TOPIC, decode_wrist, policy_pixels
+
 REFRESH_MS = 50
-CAMERAS = {"wrist_left": "손목 카메라", "side_view_1_left": "외부 카메라"}
-FONT = "Noto Sans CJK KR"
+VIEWS = {"color": "Wrist camera · Color", "input": f"Policy input · RGB · {WIDTH} × {HEIGHT}"}
+FONT = "DejaVu Sans"
 BACKGROUND, TEXT, MUTED = "#f3f5f7", "#17212b", "#607080"
 NEUTRAL, GOOD, BAD = ("#e2e8ee", MUTED), ("#d3f9d8", "#2b8a3e"), ("#ffe3e3", "#c92a2a")
 
 # phase: (title, what to do next)
 GUIDE = {
-    "preparing": ("준비 중", "로봇이 HOME으로 이동하고 GELLO를 연결합니다. GELLO를 HOME 근처에서 받쳐주세요."),
-    "waiting": ("준비 중", "로봇 상태를 기다리고 있습니다."),
-    "ready": ("시작 대기", "GELLO를 로봇 자세에 맞추고 record 버튼을 누르면 시작합니다."),
-    "starting": ("시작 중", "추종을 켜고 있습니다."),
-    "following": ("추종 중", "record 버튼을 다시 누르면 멈추고 HOME으로 돌아갑니다."),
-    "stopping": ("멈추는 중", "추종을 끄고 있습니다."),
-    "homing": ("HOME 이동 중", "도착할 때까지 record 입력은 무시됩니다."),
-    "finalizing": ("종료 중", "추종을 끄고 연결을 정리합니다."),
-    "closed": ("종료 완료", ""),
-    "error": ("오류로 중단", "원인을 확인한 뒤 창을 닫고 다시 실행하세요."),
+    "preparing": ("Preparing", "The robot is moving HOME. Support GELLO near its HOME pose."),
+    "waiting": ("Waiting", "Waiting for robot state."),
+    "ready": ("Ready", "Align GELLO with the robot, then press RECORD to start."),
+    "starting": ("Starting", "Enabling following."),
+    "following": ("Following", "Press RECORD to stop and return HOME."),
+    "stopping": ("Stopping", "Disabling following."),
+    "homing": ("Moving HOME", "RECORD is disabled until the robot reaches HOME."),
+    "finalizing": ("Exiting", "Stopping following and closing connections."),
+    "closed": ("Session closed", ""),
+    "error": ("Session error", "Check the error and the session logs before restarting."),
 }
+
+
+def error_summary(message):
+    if not message or not message.strip():
+        return ""
+    if "StatusCode.UNAVAILABLE" in message and "GetRobotState" in message:
+        return "Cannot read robot state. The NUC controller connection is unavailable."
+    if any("\uac00" <= char <= "\ud7a3" for char in message):
+        return "See the terminal and session logs for the full error."
+    if len(message) > 300 or message.count("\n") > 2:
+        return message.strip().splitlines()[-1][:240] + "\nSee the session logs for details."
+    return message
 
 
 def read_json(path):
@@ -51,6 +65,52 @@ def joint_alignment(flow, now_ns):
     return alignment["differences_rad"], alignment["limit_rad"]
 
 
+def learning_dialog(runs, fresh):
+    """Return the selected run name, or None if the operator cancels."""
+    root = tk.Tk()
+    root.title("Teleassist · Learning")
+    root.configure(bg=BACKGROUND)
+    root.resizable(False, False)
+    root.option_add("*Font", (FONT, 11))
+    box = tk.Frame(root, bg=BACKGROUND, padx=28, pady=24)
+    box.pack()
+    selected = None
+
+    def choose(name=None):
+        nonlocal selected
+        selected = name
+        root.destroy()
+
+    def label(text, color=TEXT, size=11):
+        tk.Label(box, text=text, bg=BACKGROUND, fg=color, font=(FONT, size),
+                 anchor="w", justify="left").pack(fill="x", pady=4)
+
+    label("Choose a training run", size=19)
+    label("Continue with saved weights and data, or resume data collection.", MUTED)
+    options = {f"{name}   ({kind})": name for name, kind in runs.items()}
+    menu = ttk.Combobox(box, state="readonly", values=list(options), width=54)
+    menu.pack(fill="x", pady=6)
+    if options:
+        menu.current(0)
+    else:
+        menu.set("No training runs available")
+        menu.configure(state="disabled")
+    ttk.Button(box, text="Continue Learning", command=lambda: choose(options[menu.get()]),
+               state="normal" if options else "disabled", padding=9).pack(fill="x")
+    ttk.Separator(box).pack(fill="x", pady=16)
+    label("Start with new weights and an empty dataset. Existing runs are kept.", MUTED)
+    label(f"New run: {fresh}")
+    ttk.Button(box, text="Retrain from Scratch", command=lambda: choose(fresh),
+               padding=9).pack(fill="x", pady=6)
+    label("Both options start preflight and then move the robot HOME.", BAD[1])
+    label("A resumed policy can move the arm and gripper as soon as following starts.", BAD[1], 10)
+    ttk.Button(box, text="Cancel", command=choose, padding=6).pack(anchor="e", pady=(10, 0))
+    root.bind("<Escape>", lambda event: choose())
+    root.protocol("WM_DELETE_WINDOW", choose)
+    root.mainloop()
+    return selected
+
+
 class Window:
     def __init__(self, session):
         self.session = session
@@ -58,9 +118,9 @@ class Window:
         self.turn_deg = 0.0       # And turned it
         self.closed = False
         self.changed_by = ""      # Who changed the gripper last
-        self.frames = {}          # camera: (receive time, JPEG bytes)
+        self.frame = None
         self.photos = {}          # Tk needs a live reference to each displayed image
-        self.drawn = {}           # camera: (receive time, panel size) already on screen
+        self.drawn = None
         self.record_pressed = -math.inf
         self.closing = False
         self.phase = "preparing"
@@ -99,17 +159,22 @@ class Window:
         self.notice.pack(anchor="w", pady=(4, 0))
         self.error = ttk.Label(body, foreground=BAD[1], wraplength=1200)
         self.error.pack(anchor="w", pady=(4, 12))
+        body.bind("<Configure>", self.wrap_header)
+
+    def wrap_header(self, event):
+        for label in (self.guide, self.notice, self.error):
+            label.configure(wraplength=max(100, event.width - 56))
 
     def build_cameras(self, body):
         views = ttk.Frame(body)
         views.pack(fill="both", expand=True)
         views.rowconfigure(1, weight=1)
         self.panels, self.captions = {}, {}
-        for column, (camera, name) in enumerate(CAMERAS.items()):
+        for column, (camera, name) in enumerate(VIEWS.items()):
             views.columnconfigure(column, weight=1, uniform="camera")
             caption = ttk.Label(views, text=name)
             caption.grid(row=0, column=column, sticky="w", pady=(0, 6))
-            panel = tk.Label(views, text="영상 대기", bg=TEXT, fg="white", font=(FONT, 13), width=1, height=1)
+            panel = tk.Label(views, text="Waiting for video", bg=TEXT, fg="white", font=(FONT, 13), width=1, height=1)
             panel.grid(row=1, column=column, sticky="nsew", padx=(0, 6) if column == 0 else (6, 0))
             self.panels[camera], self.captions[camera] = panel, caption
 
@@ -130,17 +195,17 @@ class Window:
     def build_footer(self, body):
         footer = ttk.Frame(body)
         footer.pack(side="bottom", fill="x")
-        self.record = tk.Label(footer, text="RECORD 버튼", font=(FONT, 12, "bold"), padx=16, pady=8)
+        self.record = tk.Label(footer, text="RECORD", font=(FONT, 12, "bold"), padx=16, pady=8)
         self.record.pack(side="left")
         self.offset = ttk.Label(footer)
         self.offset.pack(side="left", padx=16)
-        self.exit_button = ttk.Button(footer, text="종료", command=self.request_exit)
+        self.exit_button = ttk.Button(footer, text="Exit", command=self.request_exit)
         self.exit_button.pack(side="right")
 
     # --- Inputs ---
 
-    def on_image(self, camera, msg):
-        self.frames[camera] = (time.monotonic(), bytes(msg.data))
+    def on_image(self, msg):
+        self.frame = (time.monotonic(), bytes(msg.data))
 
     def on_record(self, msg):
         if msg.data:
@@ -151,7 +216,7 @@ class Window:
             self.root.destroy()
         elif self.phase != "preparing":
             (self.session / "ui_exit.request").touch()
-            self.exit_button.configure(state="disabled", text="종료 중…")
+            self.exit_button.configure(state="disabled", text="Exiting...")
 
     # --- Display ---
 
@@ -164,24 +229,23 @@ class Window:
         self.guide.configure(text=guide)
         notices = [self.session / name for name in ("notice.txt", "learner.txt")]
         self.notice.configure(text="\n".join(path.read_text() for path in notices if path.is_file()))
-        self.error.configure(text=launcher.get("error") or flow.get("error", ""))
+        self.error.configure(text=error_summary(launcher.get("error") or flow.get("error", "")))
         if self.phase == "preparing":
             self.exit_button.configure(state="disabled")
         elif not (self.session / "ui_exit.request").exists() or self.phase == "error":
-            self.exit_button.configure(state="normal", text="종료")
+            self.exit_button.configure(state="normal", text="Exit")
 
         self.show_alignment(joint_alignment(flow, time.monotonic_ns()))
         self.show_record_button()
         self.show_offset()
-        for camera in CAMERAS:
-            self.show_camera(camera)
+        self.show_views()
         if self.phase == "closed" and not self.closing:
             self.closing = True
             self.root.after(1000, self.root.destroy)
 
     def show_alignment(self, alignment):
         if alignment is None:
-            self.alignment.configure(text="GELLO 자세 확인 · 수신 대기")
+            self.alignment.configure(text="GELLO alignment - waiting for data")
             for number, badge in enumerate(self.joints, 1):
                 badge.configure(text=f"J{number}\n—", bg=NEUTRAL[0], fg=NEUTRAL[1])
             return
@@ -193,9 +257,9 @@ class Window:
             badge.configure(text=f"J{number}\n{math.degrees(difference):+.1f}°", bg=background, fg=foreground)
             if not aligned:
                 outside.append(f"J{number}")
-        summary = f"맞춰야 할 관절: {', '.join(outside)}" if outside else "모든 관절이 맞았습니다"
+        summary = f"Adjust {', '.join(outside)}" if outside else "All joints aligned"
         self.alignment.configure(
-            text=f"GELLO 자세 확인 · {summary}   (GELLO − 로봇, 허용 ±{math.degrees(limit):.1f}°)")
+            text=f"GELLO alignment · {summary}   (GELLO - robot, tolerance ±{math.degrees(limit):.1f}°)")
 
     def show_record_button(self):
         pressed = time.monotonic() - self.record_pressed < 1.5
@@ -205,9 +269,9 @@ class Window:
         if self.phase != "following":
             self.offset.configure(text="")
             return
-        gripper = "닫힘" if self.closed else "열림"
+        gripper = "closed" if self.closed else "open"
         by = f" ({self.changed_by})" if self.changed_by else ""
-        self.offset.configure(text=f"보정 누적 {self.offset_mm:.0f} mm · {self.turn_deg:.0f}°   그리퍼: {gripper}{by}")
+        self.offset.configure(text=f"Offset {self.offset_mm:.0f} mm · {self.turn_deg:.0f}°   Gripper {gripper}{by}")
 
     def on_observation(self, observation):
         self.offset_mm = math.hypot(*observation["offset"]) * 1000
@@ -215,25 +279,34 @@ class Window:
         self.closed = observation["closed"][0] > 0.5
         if observation["step"][0] == 0:
             self.changed_by = ""
-        self.changed_by = {1: "사람", 2: "policy"}.get(int(observation["changed_by"][0]), self.changed_by)
+        self.changed_by = {1: "operator", 2: "policy"}.get(int(observation["changed_by"][0]), self.changed_by)
 
-    def show_camera(self, camera):
-        if camera not in self.frames:
+    def show_views(self):
+        if self.frame is None:
             return
-        received, jpeg = self.frames[camera]
+        received, jpeg = self.frame
         age = time.monotonic() - received
-        self.captions[camera].configure(
-            text=CAMERAS[camera] + (f" · 영상 끊김 {age:.0f}초" if age > 1 else ""))
-        panel = self.panels[camera]
-        size = (panel.winfo_width(), panel.winfo_height())
-        if min(size) < 10 or self.drawn.get(camera) == (received, size):
+        for key, label in VIEWS.items():
+            self.captions[key].configure(text=label + (f" · No video for {age:.0f} s" if age > 1 else ""))
+        sizes = {key: (panel.winfo_width(), panel.winfo_height()) for key, panel in self.panels.items()}
+        if self.drawn == (received, sizes) or any(min(size) < 10 for size in sizes.values()):
             return
-        self.drawn[camera] = (received, size)
-        image = Image.open(io.BytesIO(jpeg))
-        image.draft("RGB", size)    # Faster JPEG decoding at reduced size
-        image.thumbnail(size)
-        self.photos[camera] = ImageTk.PhotoImage(image)
-        panel.configure(image=self.photos[camera], text="")
+        self.drawn = (received, sizes)
+        try:
+            wrist = decode_wrist(jpeg)
+        except (ValueError, cv2.error):
+            for panel in self.panels.values():
+                panel.configure(image="", text="Unreadable frame")
+            return
+        color = Image.fromarray(cv2.cvtColor(wrist, cv2.COLOR_BGR2RGB))
+        color.thumbnail(sizes["color"])
+        width, height = sizes["input"]
+        scale = min(width / WIDTH, height / HEIGHT)
+        size = (round(WIDTH * scale), round(HEIGHT * scale))
+        preview = Image.fromarray(policy_pixels(wrist)).resize(size, Image.NEAREST)
+        for key, image in (("color", color), ("input", preview)):
+            self.photos[key] = ImageTk.PhotoImage(image)
+            self.panels[key].configure(image=self.photos[key], text="")
 
     def run(self, poll=lambda: None):
         def tick():
@@ -259,9 +332,7 @@ def main():
     rclpy.init(args=[])
     node = rclpy.create_node("teleassist_ui")
     latest_only = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
-    for camera in CAMERAS:
-        node.create_subscription(CompressedImage, f"/droid_ros/camera/{camera}/image_raw/compressed",
-                                 lambda msg, camera=camera: window.on_image(camera, msg), latest_only)
+    node.create_subscription(CompressedImage, IMAGE_TOPIC, window.on_image, latest_only)
     node.create_subscription(Bool, "/gello/switch/record", window.on_record, 10)
 
     node.create_subscription(Float64MultiArray, OBSERVATION_TOPIC,

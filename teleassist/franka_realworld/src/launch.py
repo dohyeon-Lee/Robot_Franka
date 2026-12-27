@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import subprocess
 import sys
 
 import yaml
@@ -16,7 +17,7 @@ from paths import ROOT, WORKSPACE
 from probe import STEP_SIZES_MM
 from report import save_report
 
-UI_PYTHON = "/usr/bin/python3"    # System Tk supports Korean fonts (same as collect_data)
+GPU_PYTHON = WORKSPACE / "envs/teleassist/bin/python"
 
 
 def load_config(path):
@@ -105,10 +106,12 @@ class Session:
                                "--joint-profile", joint_profile(settings),
                                "--log", self.folder / "signals.jsonl")]
         if self.config["mode"] in ("policy", "learn"):
-            children.append(self.start("policy_node.py", "--config", self.config_path, "--session", self.folder))
+            children.append(self.start("policy_node.py", "--config", self.config_path, "--session", self.folder,
+                                       python=str(GPU_PYTHON)))
         if self.config["mode"] == "learn":
             Path(self.config["learning"]["folder"]).mkdir(parents=True, exist_ok=True)
-            children.append(self.start("learner.py", "--config", self.config_path, "--session", self.folder))
+            children.append(self.start("learner.py", "--config", self.config_path, "--session", self.folder,
+                                       python=str(GPU_PYTHON)))
         previous_handler = signal.getsignal(signal.SIGINT)
 
         def stop_children():
@@ -149,7 +152,7 @@ def run(config):
     session = Session(config)
     print(f"세션: {session.folder}", flush=True)
     session.show("preparing")
-    session.start("ui.py", "--session", session.folder, python=UI_PYTHON)
+    session.start("ui.py", "--session", session.folder)
     try:
         settings = load_teleop_settings(session.folder)
         require_backend(settings)
@@ -163,6 +166,49 @@ def run(config):
         raise
     session.show("closed")
     save_report(session.folder)
+
+
+def choose_learning(config):
+    """Pick a run before creating the session or starting any robot processes."""
+    from experience import ACTOR_FILE, CHECKPOINT_FILE, FILE_NAME
+    from ui import learning_dialog
+
+    learning = config["learning"]
+    base = Path(learning["folder"]).parent
+    runs = {}
+    # Short sessions can have recorded data before the first optimizer update.
+    for file in Path(config["session_root"]).glob(f"*/{FILE_NAME}"):
+        if file.stat().st_size:
+            name = yaml.safe_load((file.parent / "config.yaml").read_text())["learning"]["name"]
+            if re.fullmatch(r"[A-Za-z0-9_-]+", name):
+                runs[name] = "Data only"
+    for folder in base.glob("*"):
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", folder.name) or folder.is_symlink():
+            continue
+        actor = (folder / ACTOR_FILE).is_file()
+        trainer = (folder / CHECKPOINT_FILE).is_file()
+        if actor and trainer:
+            runs[folder.name] = "Checkpoint"
+        elif actor or trainer:
+            runs.pop(folder.name, None)  # Never resume a partial checkpoint pair.
+
+    prefix = learning["name"]
+    fresh = prefix
+    if fresh in runs or (base / fresh).exists():
+        fresh += datetime.now().strftime("_%Y%m%d_%H%M%S")
+    while fresh in runs or (base / fresh).exists():
+        fresh += "_new"
+    names = sorted(runs, reverse=True)
+    if prefix in names:
+        names.insert(0, names.pop(names.index(prefix)))
+    selected = learning_dialog({name: runs[name] for name in names}, fresh)
+    if selected is None:
+        return False
+    if selected != fresh and selected not in runs:
+        raise ValueError("Unknown training run")
+    learning.update(name=selected, folder=str(base / selected))
+    print(f"Learning run: {selected}")
+    return True
 
 
 def run_tests():
@@ -183,6 +229,14 @@ def main():
     if args.command == "report":
         save_report(args.session or max(Path(config["session_root"]).iterdir()))
         return 0
+    if args.command == "learn" and not choose_learning(config):
+        return 0
+    if args.command in ("policy", "learn"):
+        if not GPU_PYTHON.is_file():
+            raise RuntimeError("먼저 ./run.sh setup-cuda를 실행하세요.")
+        # Fail before HOME if the policy environment cannot use CUDA.
+        subprocess.run([str(GPU_PYTHON), "-B", str(ROOT / "src/check_cuda.py"),
+                        args.command, config["learning"]["folder"]], check=True)
     config["mode"] = args.command
     if config["mode"] == "probe":
         config["residual"]["max_step_mm"] = max(STEP_SIZES_MM)

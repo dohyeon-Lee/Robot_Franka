@@ -1,4 +1,4 @@
-"""Runs the policy once per control step and publishes its residual.
+"""Predicts at 5 Hz and publishes one residual per 15 Hz observation.
 
 Without a fresh wrist image nothing is published, which the assist node treats as zero.
 """
@@ -16,24 +16,29 @@ from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Float64MultiArray
 import yaml
 
+from action_chunk import ActionChunk
 from experience import ROW, ExperienceWriter
 from kinematics import FrankaArm
-from observation import (ACTION_FIELDS, ACTION_TOPIC, OBSERVATION_TOPIC, STATE_SIZE, StateHistory, largest_step,
+from observation import (ACTION_FIELDS, ACTION_TOPIC, OBSERVATION_TOPIC, STATE_SIZE, current_state, largest_step,
                          pack, unpack)
 from policy import ExplorationNoise, Policy, choose_device, live_file
-from vision import IMAGE_SIZE, grey_image
+from wrist_image import HEIGHT, WIDTH, IMAGE_TOPIC, rgb_image
 
-IMAGE_TOPIC = "/droid_ros/camera/wrist_left/image_raw/compressed"
 MAX_IMAGE_AGE_S = 0.3
 
 
 class PolicyNode(Node):
     def __init__(self, config, policy, log_file, experience=None):
         super().__init__("teleassist_policy")
-        max_step = largest_step(config)
+        self.max_step = largest_step(config)
         self.policy = policy
-        self.noise = ExplorationNoise(config["policy"]["noise_mm"], max_step)
-        self.history = StateHistory(FrankaArm())
+        self.chunk = ActionChunk()
+        self.plan_image_time = -np.inf
+        self.last_observation = -np.inf
+        self.control_hz = config["control_hz"]
+        self.max_interval = 1.5 / self.control_hz
+        self.noise = ExplorationNoise(config["policy"]["noise_mm"], self.max_step)
+        self.arm = FrankaArm()
         self.log_file = log_file
         self.experience = experience    # Only when learning
         self.previous_step = -1
@@ -52,29 +57,45 @@ class PolicyNode(Node):
     def on_observation(self, msg):
         start = time.monotonic()
         observation = unpack(msg.data)
-        if observation["step"][0] <= self.previous_step:    # A new following session
-            self.history.reset()
+        step = int(observation["step"][0])
+        if step != self.previous_step + 1 or start - self.last_observation > self.max_interval:
+            self.chunk.reset()
             self.noise.reset()
-        self.previous_step = observation["step"][0]
-        state = self.history.add(observation)
+        self.previous_step = step
+        self.last_observation = start
+        state = current_state(self.arm, observation, self.max_step)
         image_age = start - self.image_time
         if image_age > MAX_IMAGE_AGE_S:
+            self.chunk.reset()
             self.log(start, observation, image_age_ms=None)
             return
 
-        self.policy.reload()    # Before every decision, also in the middle of an episode
-        output, feature = self.policy(grey_image(self.jpeg), state)
+        if start - self.plan_image_time > MAX_IMAGE_AGE_S:
+            self.chunk.reset()
+
+        def predict():
+            self.plan_image_time = self.image_time
+            self.policy.reload()
+            return self.policy(rgb_image(self.jpeg), state)
+
+        output = self.chunk.next_action(step, predict)
+        elapsed = time.monotonic() - start
+        if elapsed >= 1 / self.control_hz or start + elapsed - self.plan_image_time > MAX_IMAGE_AGE_S:
+            self.log(start, observation, image_age_ms=image_age * 1000, late=True,
+                     chunk_index=self.chunk.index - 1, compute_ms=elapsed * 1000)
+            self.chunk.reset()
+            return
         noise = self.noise.step()
         self.action_pub.publish(Float64MultiArray(data=pack(
             ACTION_FIELDS, residual=output[:6], gripper=output[6], noise=noise)))
         self.log(start, observation, image_age_ms=image_age * 1000,
-                 compute_ms=(time.monotonic() - start) * 1000,
+                 chunk_index=self.chunk.index - 1, compute_ms=(time.monotonic() - start) * 1000,
                  updates=self.policy.updates, weights_age_ms=self.policy.weights_age_ms(), output=output.tolist(), noise=noise.tolist())
 
         # After the answer, so that writing does not delay the residual.
         if self.experience is not None:
             seen = {name: observation[name] for name in ROW.names if name in observation}
-            self.experience.add(self.jpeg, **seen, feature=feature, state=state)
+            self.experience.add(self.jpeg, **seen, state=state)
 
     def log(self, start, observation, **values):
         record = {"t": start, "step": int(observation["step"][0]), **values}
@@ -83,11 +104,11 @@ class PolicyNode(Node):
 
 def measure_compute_ms(policy):
     """The first calls are slow, so run some before teleop and time the last ones."""
-    grey, state = np.zeros((IMAGE_SIZE, IMAGE_SIZE), np.uint8), np.zeros(STATE_SIZE, np.float32)
+    rgb, state = np.zeros((HEIGHT, WIDTH, 3), np.uint8), np.zeros(STATE_SIZE, np.float32)
     times = []
     for _ in range(30):
         start = time.monotonic()
-        policy(grey, state)
+        policy(rgb, state)
         times.append((time.monotonic() - start) * 1000)
     return max(times[10:])
 
@@ -100,21 +121,21 @@ def main():
     config = yaml.safe_load(args.config.read_text())
     notice = args.session / "notice.txt"
 
-    notice.write_text("policy를 불러오는 중입니다. 아직 시작하지 마세요.")
+    notice.write_text("Loading policy. Do not start yet.")
     policy = Policy(choose_device(), config, live_file(args.session) if config["mode"] == "learn" else None)
     policy.reload()
     compute_ms = measure_compute_ms(policy)
     if compute_ms > 1000 / config["control_hz"] / 2:
-        raise RuntimeError(f"policy 계산이 {compute_ms:.0f} ms로 너무 느립니다 ({policy.device})")
+        raise RuntimeError(f"Policy inference too slow at {compute_ms:.0f} ms ({policy.device})")
 
     rclpy.init(args=[])
     with (args.session / "policy.jsonl").open("w") as log_file:
         experience = ExperienceWriter(args.session) if config["mode"] == "learn" else None
         node = PolicyNode(config, policy, log_file, experience)
-        trained = f"학습 {policy.updates}회" if policy.updates else "학습 전이라 출력 0"
+        trained = f"{policy.updates} updates" if policy.updates else "Untrained, zero output"
         noise_mm = config["policy"]["noise_mm"]
-        notice.write_text(f"policy 준비 완료 ({policy.device}, {compute_ms:.0f} ms) · {trained} · "
-                          + (f"노이즈 {noise_mm:g} mm, 로봇이 스스로 흔들림" if noise_mm else "노이즈 없음"))
+        notice.write_text(f"Policy 5/3 · Current state + last action ({policy.device}, {compute_ms:.0f} ms) · {trained} · "
+                          + (f"Noise {noise_mm:g} mm, robot moves automatically" if noise_mm else "No noise"))
         try:
             rclpy.spin(node)
         except (KeyboardInterrupt, ExternalShutdownException):

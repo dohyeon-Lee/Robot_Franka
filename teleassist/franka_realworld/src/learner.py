@@ -2,20 +2,21 @@
 
 Asynchronous, after Live Imitation (arXiv 2612.16126) and the same as in sim/train/src/learn.py: while
 new steps keep coming it trains without pause and publishes after every few updates; the policy node
-takes the newest weights before every decision. Neither waits for the other.
+takes the newest weights before every chunk. Neither waits for the other.
 
 Needs no ROS. Stopping it at any time is safe; the next run continues from the checkpoint.
 """
 import argparse
 import json
 from pathlib import Path
+import signal
 import time
 
 import numpy as np
 import torch
 import yaml
 
-from experience import FILE_NAME, earlier_sessions, read_experience
+from experience import CHECKPOINT_FILE, FILE_NAME, earlier_sessions, read_experience
 from observation import largest_step
 from policy import ACTOR_FILE, check_settings, choose_device, fixed_settings, live_file
 from replay import ReplayBuffer
@@ -25,10 +26,9 @@ from training import Trainer
 MIN_TRANSITIONS = 1000        # About 70 s of teleop before the first update
 UPDATES_PER_PUBLISH = 5
 IDLE_S = 2.0                  # Without new steps for this long (HOME, waiting), do not overfit the old ones
-BATCH_SIZE = 256
+BATCH_SIZE = 64
 REPORT_EVERY_S = 2.0
 SAVE_EVERY_S = 30.0
-CHECKPOINT_FILE = "learner.pt"
 
 
 def write_atomically(path, write):
@@ -61,14 +61,14 @@ class Learner:
         for earlier in earlier_sessions(self.session, self.config["learning"]["name"]):
             rows = read_experience(earlier)
             if len(rows):
-                self.buffer.add(rows)
+                self.buffer.add(rows, earlier.parent)
 
     def read_new_steps(self):
         rows = read_experience(self.session / FILE_NAME, self.rows_read)
         if len(rows):
+            self.buffer.add(rows, self.session, self.rows_read)
             self.rows_read += len(rows)
             self.last_step = time.monotonic()
-            self.buffer.add(rows)
             self.moved.extend(human_moved(rows["human"], rows["pull"], steering_limits(self.config)))
 
     def ready(self):
@@ -80,7 +80,9 @@ class Learner:
     # --- Output ---
 
     def publish(self, path):
-        weights = {"actor": {name: value.cpu() for name, value in self.trainer.actor.state_dict().items()},
+        if not torch.isfinite(self.trainer.flat).all():
+            raise FloatingPointError("Non-finite RGB parameters, publication stopped")
+        weights = {"flat": self.trainer.flat.cpu(),
                    "updates": self.trainer.updates, "t": time.monotonic(), "settings": fixed_settings(self.config)}
         write_atomically(path, lambda temporary: torch.save(weights, temporary))
 
@@ -92,8 +94,8 @@ class Learner:
 
     def status(self):
         if len(self.buffer) < MIN_TRANSITIONS:
-            return f"데이터 모으는 중 {len(self.buffer)} / {MIN_TRANSITIONS} step"
-        return f"{'학습 중' if self.ready() else '학습 쉬는 중 (새 데이터 없음)'} · 데이터 {self.buffer.total} step · 업데이트 {self.trainer.updates}회"
+            return f"Collecting data · {len(self.buffer)} / {MIN_TRANSITIONS} steps"
+        return f"{'Training' if self.ready() else 'Paused (no new data)'} · {self.buffer.total} steps · {self.trainer.updates} updates"
 
     def report(self):
         """One line per REPORT_EVERY_S for learner.jsonl."""
@@ -111,14 +113,26 @@ def main():
     args = parser.parse_args()
     learner = Learner(yaml.safe_load(args.config.read_text()), args.session, choose_device())
 
+    # Finish the current Adam step before saving. An interrupt during optimizer.step
+    # would otherwise persist a mix of old and new parameters.
+    stopping = False
+
+    def request_stop(*_):
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGINT, request_stop)
+    signal.signal(signal.SIGTERM, request_stop)
     live = live_file(args.session)
     reported = saved = time.monotonic()
     with (args.session / "learner.jsonl").open("w", buffering=1) as log:
         try:
-            while True:
+            while not stopping:
                 learner.read_new_steps()
                 if learner.ready():
                     for _ in range(UPDATES_PER_PUBLISH):
+                        if stopping:
+                            break
                         learner.update()
                     learner.publish(live)
                 else:
@@ -131,11 +145,9 @@ def main():
                 if now - saved > SAVE_EVERY_S and learner.trainer.updates:
                     saved = now
                     learner.save()
-        except KeyboardInterrupt:
-            pass
-        finally:
             if learner.trainer.updates:
                 learner.save()
+        finally:
             live.unlink(missing_ok=True)
 
 

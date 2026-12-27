@@ -58,10 +58,10 @@ def main():
         nonlocal started, finished
         if msg.data and started is None and not finished:
             started = time.monotonic()
-            show(f"GELLO를 움직이지 말고 {total:.0f}초 동안 들고 있으세요. {STILL_S:.0f}초 뒤 로봇이 조금씩 움직입니다.")
+            show(f"Hold GELLO still for {total:.0f} s. Robot motion starts after {STILL_S:.0f} s.")
         elif not msg.data and started is not None and not finished:
             finished = True
-            show("측정이 중간에 멈췄습니다. 종료한 뒤 다시 실행하세요.")
+            show("Probe interrupted. Exit and restart the probe.")
 
     def send_due_step():
         nonlocal finished
@@ -74,9 +74,9 @@ def main():
                 ACTION_FIELDS, residual=np.append(translation, np.zeros(3)), gripper=0.0, noise=np.zeros(6))))
         elif elapsed >= total:
             finished = True
-            show("측정 완료. record 버튼으로 멈춘 뒤 종료하세요.")
+            show("Probe complete. Press RECORD to stop, then exit.")
 
-    show("측정 준비. 주변을 비우고, GELLO를 맞춘 뒤 record를 누르세요.")
+    show("Probe ready. Clear the workspace, align GELLO and press RECORD.")
     node.create_subscription(Bool, "/droid_ros/action_enabled", on_following, 10)
     node.create_timer(0.01, send_due_step)
     try:

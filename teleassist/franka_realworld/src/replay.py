@@ -1,21 +1,29 @@
-"""Replay buffer on the learner's device."""
+"""Replay states on device and a bounded RGB cache in host RAM."""
+from functools import lru_cache
 import numpy as np
 import torch
 
+from action_chunk import HORIZON
 from observation import HUMAN, POLICY
+from wrist_image import rgb_image
 
-CAPACITY = 200_000     # Steps, about 3.7 hours at 15 Hz (550 MB)
-IMITATE_STEPS = 3      # The policy imitates the average motion of the steps after an observation
+CAPACITY = 200_000     # Steps, about 3.7 hours at 15 Hz
 UNDO_STEPS = 30        # A human who reverts the gripper within 2 s says that the change was wrong
 
 
+@lru_cache(maxsize=8192)  # Up to 1.32 GiB on host, independent of GPU capacity
+def read_rgb(path):
+    return rgb_image(path.read_bytes())
+
+
 class ReplayBuffer:
-    """Keeps the steps in order; row i is imitated from the IMITATE_STEPS rows after it."""
+    """Keeps the steps in order; row i is imitated from the HORIZON rows after it."""
 
     def __init__(self, device, max_step, capacity=CAPACITY):
         self.device = device
         self.max_step = max_step
         self.capacity = capacity
+        self.images = []
         self.columns = None                           # name: tensor with `capacity` rows
         self.size = 0
         self.steps = np.zeros(capacity)               # Step number of each row; a jump is a gap
@@ -26,25 +34,26 @@ class ReplayBuffer:
     def __len__(self):
         return len(self.choices)
 
-    def add(self, rows):
+    def add(self, rows, session, start=0):
         """Append consecutive rows."""
         if self.size + len(rows) > self.capacity:
             self.drop_oldest(max(self.capacity // 4, self.size + len(rows) - self.capacity))
         before = len(self.choices)
+        self.images.extend(session / "images" / f"{i:06d}.jpg" for i in range(start, start + len(rows)))
         self.store(rows)
         self.choices = self.usable_rows()
         self.total += len(self.choices) - before
 
     def usable_rows(self):
-        """Rows that are followed by IMITATE_STEPS rows without a gap"""
+        """Rows that are followed by HORIZON rows without a gap"""
         gaps = np.concatenate([[0], np.cumsum(np.diff(self.steps[:self.size]) != 1)])
-        return np.flatnonzero(gaps[IMITATE_STEPS:] == gaps[:-IMITATE_STEPS])
+        return np.flatnonzero(gaps[HORIZON:] == gaps[:-HORIZON])
 
     def store(self, rows):
         closed = 2 * rows["closed"][:, None] - 1
         intended = rows["total"] - rows["noise"]      # Nobody wanted the exploration noise
         values = {
-            "feature": rows["feature"], "state": rows["state"],
+            "state": rows["state"],
             "intended": np.hstack([intended / self.max_step, closed]),
         }
         if self.columns is None:
@@ -72,14 +81,17 @@ class ReplayBuffer:
         for column in self.columns.values():
             column[:self.size - count] = column[count:self.size].clone()
         self.steps[:self.size - count] = self.steps[count:self.size].copy()
+        del self.images[:count]
         self.size -= count
         self.choices = self.usable_rows()
         if self.policy_change is not None:
             self.policy_change = max(0, self.policy_change - count)
 
     def sample(self, batch_size, random):
-        row = torch.as_tensor(random.choice(self.choices, batch_size), device=self.device)
+        indices = random.choice(self.choices, batch_size)
+        rgb = np.stack([read_rgb(self.images[i]) for i in indices])
+        row = torch.as_tensor(indices, device=self.device)
         columns = self.columns
-        wanted = torch.stack([columns["intended"][row + 1 + k] for k in range(IMITATE_STEPS)])
-        return {"wanted": torch.cat([wanted[..., :6].mean(0), wanted[-1, :, 6:]], dim=-1),
-                "feature": columns["feature"][row], "state": columns["state"][row]}
+        future = row[:, None] + torch.arange(1, HORIZON + 1, device=self.device)
+        return {"wanted": columns["intended"][future],
+                "rgb": torch.from_numpy(rgb).to(self.device), "state": columns["state"][row]}

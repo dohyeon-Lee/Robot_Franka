@@ -6,6 +6,7 @@ import unittest
 import numpy as np
 import yaml
 
+from action_chunk import HORIZON
 from experience import FILE_NAME, ROW, ExperienceWriter, earlier_sessions, read_experience
 from observation import HUMAN, POLICY
 from steering import human_moved, steering_limits
@@ -24,7 +25,7 @@ def steps(count, seed=None):
         rows["noise"] = random.normal(0, 0.1, (count, 6)) * MAX_STEP
         rows["total"] = rows["human"] + rows["residual"]
         rows["closed"] = random.random(count) > 0.5
-        rows["feature"][:, 0] = np.arange(count)
+        rows["state"][:, 0] = np.arange(count)
     return rows
 
 
@@ -69,41 +70,47 @@ class ExperienceTests(unittest.TestCase):
 @unittest.skipUnless(HAS_TORCH, "torch, torchvision or cv2 is not installed here")
 class ReplayTests(unittest.TestCase):
     def test_a_row_is_used_once_its_next_steps_are_known_and_never_across_a_gap(self):
-        from replay import IMITATE_STEPS, ReplayBuffer
+        from replay import ReplayBuffer
         rows = np.concatenate([steps(30, seed=1), steps(40, seed=2)])
         for portion in (1, 3, 70):
             buffer = ReplayBuffer("cpu", MAX_STEP, capacity=100)
             for start in range(0, len(rows), portion):
-                buffer.add(rows[start:start + portion])
-            np.testing.assert_array_equal(buffer.choices, [*range(30 - IMITATE_STEPS), *range(30, 70 - IMITATE_STEPS)])
-            self.assertEqual(buffer.total, 70 - 2 * IMITATE_STEPS)
+                buffer.add(rows[start:start + portion], Path("."), start)
+            np.testing.assert_array_equal(buffer.choices, [*range(30 - HORIZON), *range(30, 70 - HORIZON)])
+            self.assertEqual(buffer.total, 70 - 2 * HORIZON)
 
     def test_full_buffer_drops_the_oldest_steps_and_keeps_rows_aligned(self):
-        from replay import IMITATE_STEPS, ReplayBuffer
+        from replay import ReplayBuffer
         rows = steps(500, seed=3)
         buffer = ReplayBuffer("cpu", MAX_STEP, capacity=100)
         for row in rows:
-            buffer.add(row[None])
+            buffer.add(row[None], Path("."), int(row["step"]))
         self.assertLessEqual(buffer.size, 100)
-        self.assertEqual(buffer.total, 500 - IMITATE_STEPS)
+        self.assertEqual(buffer.total, 500 - HORIZON)
         self.check_targets(buffer, rows, oldest=390)
 
     def test_imitation_target_is_the_motion_after_the_observation_without_noise(self):
         from replay import ReplayBuffer
         rows = steps(60, seed=4)
         buffer = ReplayBuffer("cpu", MAX_STEP)
-        buffer.add(rows)
+        buffer.add(rows, Path("."))
         self.check_targets(buffer, rows)
 
     def check_targets(self, buffer, rows, oldest=0):
-        from replay import IMITATE_STEPS
-        batch = buffer.sample(64, np.random.default_rng(0))
-        original = batch["feature"][:, 0].numpy().astype(int)    # Column 0 holds the row number
+        from unittest.mock import patch
+        def image_id(path):
+            return np.array([int(path.stem)])
+        with patch("replay.read_rgb", side_effect=image_id):
+            batch = buffer.sample(64, np.random.default_rng(0))
+        original = batch["state"][:, 0].numpy().astype(int)    # Column 0 holds the row number
         self.assertGreaterEqual(original.min(), oldest)
+        np.testing.assert_array_equal(batch["rgb"][:, 0], original)
         intended = (rows["total"] - rows["noise"]) / MAX_STEP
-        motion = np.mean([intended[original + 1 + k] for k in range(IMITATE_STEPS)], axis=0)
-        np.testing.assert_allclose(batch["wanted"][:, :6], motion, atol=1e-5)
-        np.testing.assert_allclose(batch["wanted"][:, 6], 2 * rows["closed"][original + IMITATE_STEPS] - 1)
+        self.assertEqual(batch["wanted"].shape, (64, 5, 7))
+        for k in range(HORIZON):
+            future = original + k + 1
+            np.testing.assert_allclose(batch["wanted"][:, k, :6], intended[future], atol=1e-5)
+            np.testing.assert_allclose(batch["wanted"][:, k, 6], 2 * rows["closed"][future] - 1)
 
     def test_a_gripper_change_the_human_reverts_at_once_is_not_imitated(self):
         from replay import UNDO_STEPS, ReplayBuffer
@@ -115,7 +122,7 @@ class ReplayTests(unittest.TestCase):
         rows["changed_by"][[50, late]] = [POLICY, HUMAN]
         buffer = ReplayBuffer("cpu", MAX_STEP)
         for start in range(0, 200, 7):
-            buffer.add(rows[start:start + 7])
+            buffer.add(rows[start:start + 7], Path("."), start)
         gripper = buffer.columns["intended"][:200, 6].numpy()
         np.testing.assert_array_equal(gripper[10:15], -1)
         np.testing.assert_array_equal(gripper[50:late], 1)
@@ -127,14 +134,15 @@ class LearnerTests(unittest.TestCase):
         import torch
         from training import Trainer
         trainer = Trainer("cpu")
-        wanted = torch.tensor([[0.5, 0, 0, 0, 0, -0.3, 1.0]]).expand(64, -1)
-        batch = {"feature": torch.randn(64, 512), "state": torch.randn(64, trainer.actor.layers[0].in_features - 512),
+        wanted = torch.tensor([[0.5, 0, 0, 0, 0, -0.3, 1.0]]).expand(64, HORIZON, -1)
+        trainer.encoder = torch.nn.Identity()  # Isolate the actor convergence test.
+        batch = {"rgb": torch.randn(64, 512), "state": torch.randn(64, trainer.actor.layers[0].in_features - 512),
                  "wanted": wanted}
         for _ in range(300):
             trainer.update(batch)
-        action = trainer.actor(batch["feature"], batch["state"])
-        torch.testing.assert_close(action[:, :6], wanted[:, :6], atol=0.05, rtol=0)
-        self.assertTrue((action[:, 6] > 0.8).all())    # Not quite 1: it must stay able to change
+        action = trainer.actor(batch["rgb"], batch["state"])
+        torch.testing.assert_close(action[..., :6], wanted[..., :6], atol=0.05, rtol=0)
+        self.assertTrue((action[..., 6] > 0.8).all())    # Not quite 1: it must stay able to change
 
     def learner_session(self, folder):
         import learner as module
@@ -148,21 +156,31 @@ class LearnerTests(unittest.TestCase):
         import torch
         from unittest.mock import patch
         import learner as module
-        from policy import ACTOR_FILE, Actor
+        from policy import Policy
         with tempfile.TemporaryDirectory() as folder, patch.multiple(
-                module, MIN_TRANSITIONS=50, BATCH_SIZE=16):
+                module, MIN_TRANSITIONS=50, BATCH_SIZE=2):
             learner, session = self.learner_session(folder)
             folder = Path(folder)
             learner.read_new_steps()
             self.assertFalse(learner.ready())
 
+            import cv2
+            (session / "images").mkdir()
+            jpeg = cv2.imencode(".jpg", np.full((180, 320, 3), [21, 55, 160], np.uint8))[1].tobytes()
+            for i in range(80):
+                (session / "images" / f"{i:06d}.jpg").write_bytes(jpeg)
             steps(80, seed=4).tofile(session / FILE_NAME)
             learner.read_new_steps()
             inputs = torch.ones(1, 512), torch.ones(1, learner.buffer.columns["state"].shape[1])
             self.assertFalse(learner.trainer.actor(*inputs).any())
             self.assertTrue(learner.ready())
-            for _ in range(20):
+            net = learner.trainer.encoder.network
+            conv = net.conv1.weight.detach().clone()
+            mean = net.bn1.running_mean.clone()
+            for _ in range(3):
                 learner.update()
+            self.assertFalse(torch.equal(conv, net.conv1.weight))
+            torch.testing.assert_close(mean, net.bn1.running_mean)
             with patch.object(module, "IDLE_S", 0.0):    # Nothing new since then, as while waiting at HOME
                 self.assertFalse(learner.ready())
             action = learner.trainer.actor(*inputs)
@@ -172,13 +190,15 @@ class LearnerTests(unittest.TestCase):
             self.assertIn("imitation_loss", record)
             learner.save()
 
-            saved = Actor()
-            saved.load_state_dict(torch.load(folder / ACTOR_FILE, weights_only=True)["actor"])
-            torch.testing.assert_close(saved(*inputs), action)
+            saved = Policy("cpu", config(folder))
+            saved.reload()
+            torch.testing.assert_close(saved.actor(*inputs), action)
+            torch.testing.assert_close(saved.encoder.network.conv1.weight, net.conv1.weight)
 
             later = module.Learner(config(folder), folder / "sessions/2", "cpu")
             self.assertEqual((later.trainer.updates, later.buffer.total),
                              (learner.trainer.updates, learner.buffer.total))
+            torch.testing.assert_close(later.trainer.flat, learner.trainer.flat)
             self.assertFalse(later.ready())              # Waits for the first new steps
             torch.testing.assert_close(later.trainer.actor(*inputs), action)
 

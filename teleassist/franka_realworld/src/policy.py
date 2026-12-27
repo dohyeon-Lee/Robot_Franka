@@ -6,20 +6,21 @@ import numpy as np
 import torch
 from torch import nn
 
-from experience import FEATURE_SIZE
+from action_chunk import ACTION_SIZE, HORIZON, STRIDE
+from experience import ACTOR_FILE
+from wrist_image import WIDTH, HEIGHT
 from observation import STATE_SIZE, largest_step
 from residual import limit_norm
 from vision import ImageEncoder
 
 NOISE_HOLD_STEPS = (3, 8)     # Friction hides noise that changes direction at every step
 NOISE_DEG_PER_MM = 0.4
-ACTION_SIZE = 7               # Translation 3, rotation 3, gripper 1
-ACTOR_FILE = "actor.pt"       # In the learning folder, for the next run
+FEATURE_SIZE = 512
 LIVE_FOLDER = Path("/dev/shm")    # In memory: the learner publishes many times per second
 
 
 class Actor(nn.Module):
-    """Image feature + state history -> residual as a fraction of the largest step, and the gripper.
+    """Image feature + current measured state + last action -> residual as a fraction of the largest step, and the gripper.
 
     Starts at exactly zero.
     """
@@ -30,16 +31,36 @@ class Actor(nn.Module):
             nn.Linear(FEATURE_SIZE + STATE_SIZE, hidden), nn.LayerNorm(hidden), nn.ReLU(),
             nn.Linear(hidden, hidden), nn.LayerNorm(hidden), nn.ReLU(),
         )
-        self.output = nn.Linear(hidden, ACTION_SIZE)
+        self.output = nn.Linear(hidden, HORIZON * ACTION_SIZE)
         nn.init.zeros_(self.output.weight)
         nn.init.zeros_(self.output.bias)
 
     def raw(self, feature, state):
         """The output before tanh"""
-        return self.output(self.layers(torch.cat([feature, state], dim=-1)))
+        return self.output(self.layers(torch.cat([feature, state], dim=-1))).unflatten(-1, (HORIZON, ACTION_SIZE))
 
     def forward(self, feature, state):
         return torch.tanh(self.raw(feature, state))
+
+
+def build_model(device):
+    """Both processes use identical parameter order and memory layout.
+
+    Bind parameters to one storage before Adam is created. Live updates then
+    require just one host-to-device copy. BN statistics never change.
+    """
+    encoder = ImageEncoder().to(device, memory_format=torch.channels_last)
+    actor = Actor().to(device)
+    params = [*encoder.parameters(), *actor.parameters()]
+    flat = torch.empty(sum(p.numel() for p in params), device=device)
+    offset = 0
+    with torch.no_grad():
+        for p in params:
+            view = flat.as_strided(p.shape, p.stride(), offset)
+            view.copy_(p)
+            p.set_(view)
+            offset += p.numel()
+    return encoder, actor, flat
 
 
 def live_file(session):
@@ -55,8 +76,9 @@ class Policy:
         self.device = device
         self.config = config
         self.scale = np.append(largest_step(config), 1.0)
-        self.encoder = ImageEncoder().to(device)
-        self.actor = Actor().to(device).eval()
+        self.encoder, self.actor, self.flat = build_model(device)
+        self.encoder.requires_grad_(False)
+        self.actor.eval().requires_grad_(False)
         self.saved = Path(config["learning"]["folder"]) / ACTOR_FILE
         self.live = live
         self.loaded = None           # File and time of the weights in use
@@ -64,11 +86,14 @@ class Policy:
         self.updates = 0    # 0: not trained, the output is exactly zero
 
     @torch.inference_mode()
-    def __call__(self, grey, state):
-        """Residual (6) with the gripper (-1 open to 1 closed), and the image feature."""
-        feature = self.encoder(torch.from_numpy(grey).to(self.device)[None])
+    def __call__(self, rgb, state):
+        """Five future residuals in physical units, each with its gripper intent."""
+        feature = self.encoder(torch.from_numpy(rgb).to(self.device)[None])
         action = self.actor(feature, torch.from_numpy(state).to(self.device)[None])
-        return action[0].cpu().numpy().astype(float) * self.scale, feature[0].cpu().numpy()
+        output = action[0].cpu().numpy().astype(float) * self.scale
+        if not np.isfinite(output).all():
+            raise FloatingPointError("Non-finite policy output")
+        return output
 
     def reload(self):
         """Use the newest weights, if there are any."""
@@ -77,11 +102,13 @@ class Policy:
             version = path, path.stat().st_mtime_ns
             if version == self.loaded:
                 return
-            weights = torch.load(path, map_location=self.device, weights_only=True)
+            weights = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
         except FileNotFoundError:    # Nothing learned yet, or the learner has just finished
             return
         check_settings(weights, self.config)
-        self.actor.load_state_dict(weights["actor"])
+        if weights["flat"].shape != self.flat.shape:
+            raise ValueError("Invalid RGB policy parameter count")
+        self.flat.copy_(weights["flat"])
         self.loaded, self.updates = version, weights["updates"]
         self.published = weights["t"] if path == self.live else None
 
@@ -91,7 +118,8 @@ class Policy:
 
 def fixed_settings(config):
     """What the actor's input and output mean; stays the same during one learning run."""
-    return {"state_size": STATE_SIZE, **{name: config["residual"][name] for name in ("max_step_mm", "max_step_deg")}}
+    return {"horizon": HORIZON, "stride": STRIDE, "vision": f"resnet18_rgb_{WIDTH}x{HEIGHT}_v1", "state_size": STATE_SIZE,
+            **{name: config["residual"][name] for name in ("max_step_mm", "max_step_deg")}}
 
 
 def check_settings(saved, config):

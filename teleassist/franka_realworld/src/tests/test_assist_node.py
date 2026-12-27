@@ -83,8 +83,10 @@ rclpy.init()
 assist = AssistNode(config, 'best_effort', assist_log)
 class ZeroPolicy:
     updates = 0
-    def __call__(self, grey, state):
-        return np.zeros(7), np.ones(512)
+    def __call__(self, rgb, state):
+        assert rgb.shape == (180, 320, 3)
+        assert state.shape == (17,) and state[9] == 1.0
+        return np.zeros((5, 7))
     def reload(self):
         pass
     def weights_age_ms(self):
@@ -134,6 +136,7 @@ assert (send(0.5, False, True)[-1] == human).all()
 steps = [record for record in map(json.loads, assist_log.getvalue().splitlines()) if record['kind'] == 'step']
 answered = [step for step in steps if step['residual_received']]
 outputs = [record for record in map(json.loads, policy_log.getvalue().splitlines()) if 'compute_ms' in record]
+assert set(r['chunk_index'] for r in outputs) == {{0, 1, 2}}
 assert len(outputs) > 10 and len(answered) >= 0.7 * len(outputs), (len(answered), len(outputs))
 assert max(np.linalg.norm(step['offset']) for step in steps) < 0.03    # Noise stays near zero
 # Every residual that was used is a recent answer of the policy, unchanged.
@@ -143,6 +146,8 @@ for step in answered:
 # The learner sees one row per answer, with the residual applied at that same step.
 rows = read_experience(session / FILE_NAME)
 assert len(rows) == len(outputs) == len(list((session / 'images').iterdir()))
+np.testing.assert_allclose(rows['state'][:, 10:16], rows['total'] / ([0.005]*3 + [np.radians(2)]*3), atol=1e-6)
+np.testing.assert_array_equal(rows['state'][:, 16], 2 * rows['closed'] - 1)
 applied = dict()
 for step in steps:
     applied.setdefault(step['step'], []).append(step['residual'])

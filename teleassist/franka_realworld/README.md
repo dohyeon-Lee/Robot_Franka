@@ -6,11 +6,22 @@ policy는 손목 영상과 최근 움직임을 보고, **사람과 policy가 함
 
 ## 실행
 
+로봇 제어는 기존 Conda `robot_ws`에서 실행합니다. `policy`와 `learn`의 모델 프로세스는
+`envs/teleassist`에서 실행합니다. 이 uv 환경은 ROS 호환을 위해 `robot_ws`의 Python 3.10과
+패키지를 공유하고 CUDA용 PyTorch를 별도로 설치합니다. 아래 세 명령은 로봇을 움직이지 않습니다.
+
+```bash
+cd ~/dohyeon/Robot_Franka/teleassist/franka_realworld
+./run.sh setup-cuda  # 처음 한 번 설치하고 검사 (uv 필요)
+./run.sh cuda        # 합성 입력으로 추론 및 학습 1회 검사. 저장된 가중치는 변경하지 않음
+./run.sh test        # 전용 환경이 있으면 그 환경에서 검사
+```
+
+`policy`와 `learn`은 HOME 이동 전에 전용 환경과 CUDA를 검사합니다. 검사에 실패하면 시작하지 않습니다.
+
 NUC에서 `~/dohyeon/start_server.sh`를 켜고, 다른 수집·추론은 종료합니다. **시작하면 로봇이 HOME으로 이동합니다.**
 
 ```bash
-cd /home/rllab2/dohyeon/Robot_Franka/teleassist/franka_realworld
-./run.sh test     # 로봇 없이 검사
 ./run.sh          # UI 열기 → HOME → record 버튼으로 시작/정지. 종료는 UI 버튼 또는 Ctrl+C
 ./run.sh probe    # 위와 같고, 추종 중 residual을 자동으로 보내 반응을 측정
 ./run.sh policy   # 위와 같고, policy를 함께 실행. 학습하지 않음
@@ -34,7 +45,9 @@ GELLO 방아쇠는 **끝까지 당길 때마다 그리퍼를 반대로** 바꿉�
 ## policy 입출력
 
 assist 노드가 매 step(15 Hz) 상태를 보내면 policy가 답하고, 그 값은 다음 step에 적용됩니다.
-손목 영상이 0.3초 넘게 끊기면 답하지 않습니다. 사람의 명령은 policy를 기다리지 않습니다.
+모델은 3 step마다(5 Hz) 다음 5 step의 행동을 예측합니다. 출력은 5×7입니다. 관측 t에서 나온 첫 행동은 t+1에 적용합니다. 미리 건너뛰는 행동은 없습니다.
+이전 예측 4·5번과 새 예측 1·2번은 같은 시점을 가리킵니다. 이동과 회전은 smoothstep으로 혼합합니다. 새 예측 비중은 각각 7/27, 20/27이며 3번은 새 예측만 씁니다. 그리퍼는 새 예측을 사용하고 기존 3회 확인 규칙을 유지합니다. 탐색 노이즈는 혼합 후 매 step 추가합니다.
+추종 재시작, 관측 누락, 오래된 영상에서는 남은 예측을 버립니다. 손목 영상이 0.3초 넘게 끊기면 답하지 않습니다. 사람의 명령은 policy를 기다리지 않습니다.
 
 | 출력 | 한도 |
 |---|---|
@@ -44,16 +57,16 @@ assist 노드가 매 step(15 Hz) 상태를 보내면 policy가 답하고, 그 �
 
 | 입력 | 크기 |
 |---|---|
-| 손목 왼쪽 영상 → 흑백 224×224 → 고정 ResNet-18 | 512 |
+| 손목 왼쪽 영상 → RGB 320×180 → 학습 가능한 ResNet-18 | 512 |
 | 측정 손 자세 (로봇 base 기준 위치 3 + 회전 6) | 9 |
-| 측정 손 history: 최근 8 step × (자세 9 + 손가락 열린 정도 1) | 80 |
-| 목표 손 history: 최근 8 step × (자세 9 + 그리퍼 명령 1) | 80 |
+| 현재 측정된 그리퍼 열림 (1 − 측정 닫힘) | 1 |
+| 직전 1 step의 목표 이동 3 + 회전 3 + 그리퍼 명령 1 | 7 |
 
-- 손 자세는 모두 집게 패드 중심이고, 측정 관절각에서 계산합니다. history는 현재 측정 손에서 본 상대 자세이며 현재 step부터 시작합니다.
-- 목표 = GELLO + 누적 residual입니다. step 사이의 변화가 실제로 명령된 움직임(사람 + policy)이고, 최신 목표와 현재 손의 차이가 추종 지연입니다.
-- 추종을 시작한 첫 step에는 과거를 현재 값으로 채웁니다.
+매 3 step마다 최신 손목 영상과 측정 상태 10개, 직전 동작 7개를 사용합니다. 위치는 집게 패드 중심 기준입니다. 모델 입력은 512 + 10 + 7 = 529개입니다. 이전 chunk의 남은 예측은 모델 밖에서만 혼합합니다.
 
-**사람이 한 부분은 입력에 따로 넣지 않습니다.** 나중에 policy를 떼어 VLA나 다른 상위 제어기 아래에 붙일 때 그쪽에는 "사람 신호"가 없기 때문입니다. 사람의 움직임은 데이터에 기록만 합니다.
+관측 t에서 직전 동작은 t−1부터 t까지 GELLO와 적용된 보정을 합친 목표 자세 변화(`total`)와 최종 그리퍼 명령(열기 −1, 닫기 +1)입니다. 입력 이동·회전은 손 기준으로 각 축을 `max_step_mm`, `max_step_deg`에 맞춰 정규화합니다. 사람의 움직임이 크면 1을 넘을 수 있습니다. 첫 step은 이동·회전 0과 현재 그리퍼 명령을 씁니다. 8 step 이력이나 이전 chunk 전체는 모델에 넣지 않습니다.
+
+학습용 관측과 동작은 15 Hz로 기록합니다. 관측 t의 정답은 t+1부터 t+5까지 각 목표 자세(GELLO + 누적 residual)의 변화에서 적용된 탐색 노이즈를 뺀 값과 그리퍼 명령입니다. 측정한 로봇 이동량과는 추종 지연 등으로 차이가 날 수 있습니다. `signals.jsonl`에 측정 관절과 목표 자세를 보존합니다.
 
 누적 거리에는 한도가 없습니다. 대신 policy는 손을 `workspace_m` 밖으로 데려갈 수 없고, 관절 한계나 도달할 수 없는 자세가 되면 그 step은 적용하지 않습니다. 사람은 제한하지 않습니다.
 
@@ -75,24 +88,35 @@ assist 노드가 매 step(15 Hz) 상태를 보내면 policy가 답하고, 그 �
 
 ### 3. 학습 (`./run.sh learn`)
 
+HOME 이동 전에 학습 선택 창이 열립니다. 두 학습 버튼 모두 사전 검사 후 로봇을 HOME으로 이동시킵니다. Cancel 또는 Esc로 취소하면 세션을 만들지 않습니다.
+
+- **Continue Learning**은 목록에서 선택한 학습의 가중치, Adam 상태와 이전 데이터를 이어 씁니다. Data only는 체크포인트 없이 데이터만 이어 씁니다. 학습된 모델은 추종 시작 직후부터 팔과 그리퍼를 움직일 수 있습니다.
+- **Retrain from Scratch**는 처음에는 설정 이름을 사용하고, 이미 사용 중인 이름에는 날짜와 시각을 붙입니다. ImageNet 초기 가중치와 빈 데이터로 시작합니다. 이전 파일과 config.yaml은 유지합니다.
+- 이후 같은 학습을 이어가려면 목록에서 그 이름을 선택합니다. 별도 명령인 `./run.sh policy`는 여전히 `config.yaml`의 `learning.name`을 사용합니다.
+
+기본 학습 이름은 `cup_rgb_chunk5x3_state17`입니다. 기존 흑백, 단일 출력 및 169차원·10차원 모델 파일은 보존되며 RGB 학습 목록과 재생 버퍼에 포함되지 않습니다. 첫 실행은 **Retrain from Scratch**를 선택합니다.
+
+- Adam으로 ResNet-18 전체(학습률 3e-5)와 actor(3e-4)를 함께 학습합니다. BatchNorm의 평균과 분산은 고정하고 scale과 bias는 학습합니다.
+- 미니배치 64개를 뽑을 때마다 현재 인코더로 특징을 계산합니다. JPEG에서 축소한 RGB 영상은 호스트 메모리에 최대 8,192개 캐시합니다.
+- 인코더와 actor 파라미터를 한 텐서로 묶어 공유 메모리에 원자적으로 교체합니다. 추론 프로세스는 변경된 파일을 메모리 매핑해 한 번에 복사합니다.
+
 조종하는 동안 학습합니다. `policy`와 같지만 learner 프로세스가 함께 돕니다(비동기, Live Imitation 방식). 둘은 서로 기다리지 않습니다.
 
 - learner는 새 step이 들어오는 동안 쉬지 않고 학습하고, 5번 업데이트할 때마다 가중치를 배포합니다. step당 업데이트 횟수는 정해져 있지 않습니다.
-- policy는 매 step 판단하기 직전에 가장 새 가중치를 가져옵니다. 추종 도중에도 바뀝니다.
+- policy는 3 step마다 새 chunk를 예측하기 직전에 가장 새 가중치를 가져옵니다. 추종 도중에도 바뀝니다.
 - HOME 이동이나 대기처럼 새 step이 2초 넘게 없으면 학습을 쉽니다. 같은 데이터만 반복해 과적합하지 않게 하기 위해서입니다.
 
 **학습이 시작되면 로봇이 policy의 판단으로도 움직이고 그리퍼를 여닫습니다.**
 
 | 화면 표시 | 뜻 |
 |---|---|
-| 데이터 모으는 중 | 조종 약 70초(1000 step)까지. residual은 노이즈뿐 |
-| 학습 중 | policy가 바뀌기 시작 |
-| 학습 쉬는 중 | 새 데이터가 없음. 다시 추종하면 이어서 학습 |
+| Collecting data | 조종 약 70초(1000 step)까지. residual은 노이즈뿐 |
+| Training | policy가 바뀌기 시작 |
+| Paused | 새 데이터가 없음. 다시 추종하면 이어서 학습 |
 
-- 모방 정답: 관측 직후 3 step 동안 실제로 한 움직임(사람 + policy, 탐색 노이즈 제외)의 평균과, 3 step 뒤의 그리퍼 상태입니다.
+- 모방 정답: 관측 직후 5 step 각각의 목표 자세 변화(사람 + policy, 탐색 노이즈 제외)와 그리퍼 상태입니다. 연속된 5개 정답이 모두 있어야 학습합니다.
 - 사람이 거의 손을 대지 않아도 되는 곳에서는 policy가 자기 움직임을 그대로 배우므로, 사람은 틀린 곳만 고쳐 주면 됩니다.
 - 이상하게 움직이면 record로 멈추면 됩니다. HOME으로 돌아가며 보정은 0이 되고, 그때까지의 데이터는 남습니다.
-- 종료해도 `learning.name`이 같으면 다음 실행에서 이어서 학습합니다. 처음부터 하려면 이름을 바꿉니다.
 - policy 입력 구조와 `max_step_mm`, `max_step_deg`는 한 학습 안에서 고정입니다. 다르면 실행되지 않으므로 이름도 바꿉니다.
 - 리포트의 `policy 계산` 99%가 33 ms를 넘으면 learner가 GPU를 너무 많이 쓰는 것입니다. `가중치 나이`는 조종에 쓴 가중치가 배포된 지 얼마나 됐는지입니다.
 - 배운 policy만 써 보려면 `noise_mm: 0`으로 `./run.sh policy`를 실행합니다.
@@ -101,7 +125,7 @@ assist 노드가 매 step(15 Hz) 상태를 보내면 policy가 답하고, 그 �
 
 추종 ON 상태에서 GELLO를 10초쯤 가만히 들고 있다가, 평소처럼 1분 정도 움직이면 됩니다.
 
-화면에는 손목·외부 카메라, 관절별 GELLO와 로봇의 차이, 현재 상태가 나옵니다. Esc로 전체 화면을 해제합니다.
+왼쪽은 손목 카메라 컬러 영상입니다. 오른쪽은 같은 프레임에 policy와 동일한 전처리를 적용한 320×180 RGB 영상입니다. 축소된 픽셀을 그대로 확대해 표시합니다. UI와 policy는 독립적으로 수신하므로 추론 시점과 화면 갱신 시점은 다를 수 있습니다. 아래에는 관절별 GELLO와 로봇의 차이가 나옵니다. Esc로 전체 화면을 해제합니다.
 
 | 상태 | record 버튼 |
 |---|---|
@@ -124,11 +148,12 @@ assist 노드가 매 step(15 Hz) 상태를 보내면 policy가 답하고, 그 �
 | `residual.py` | 손 기준 누적 이동·회전, 작업 공간 제한, GELLO 관절에서 출발하는 IK |
 | `gripper.py` | 방아쇠와 policy의 그리퍼 판단 규칙 |
 | `kinematics.py` | Franka FK, Jacobian, 패드 중심 위치 |
-| `policy_node.py` | 매 step policy를 실행해 residual·그리퍼 발행 |
+| `policy_node.py` | 5 Hz 예측, 15 Hz residual·그리퍼 발행 |
+| `action_chunk.py` | 5개 예측, 3개 실행, 겹치는 2개 이동·회전 혼합 |
 | `policy.py` | actor와 탐색 노이즈 |
-| `observation.py` | step 메시지 형식과 policy 입력(측정·목표 손 history) |
+| `observation.py` | step 메시지 형식과 policy 입력(현재 측정 손 자세, 그리퍼 열림, 직전 동작) |
 | `vision.py` | 손목 영상 전처리와 ResNet-18 |
-| `experience.py` | step마다 특징, 상태, 사람·policy 움직임, 그리퍼를 파일에 저장 |
+| `experience.py` | step마다 손목 JPEG, 상태, 사람·policy 움직임, 그리퍼를 파일에 저장 |
 | `steering.py` | 사람이 조종 중인지 판단 (리포트용) |
 | `replay.py` | 학습 데이터 버퍼, 모방 정답 |
 | `training.py` | 모방 학습 |
@@ -155,8 +180,8 @@ assist 노드가 멈추면 로봇은 마지막 목표에서 정지하고 실행�
 | `state` | 측정 관절각 `joints`, EE 자세 `ee_pose` |
 | `step` | 손 기준 사람 움직임 `human`, 방아쇠 `pull`, residual 요청값과 적용값, 노이즈, 합 `total`, 누적 `offset`·`turn`, 그리퍼 `closed`·`changed_by` |
 
-`policy.jsonl`에는 step마다 policy 출력, 노이즈, 계산 시간, 영상 지연, 가중치 나이를 저장합니다.
+`policy.jsonl`에는 step마다 policy 출력, 노이즈, 계산 시간, 영상 지연, 가중치 나이와 `chunk_index`(0, 1, 2)를 저장합니다. 리포트의 계산 시간은 새 예측을 실행한 step 기준입니다.
 `probe`, `policy`, `learn` 실행은 신호를 압축해(`learn`은 `step`과 학습 상태만) `reports/`에도 저장합니다.
 
-`learn` 실행은 `experience_state169.f32`(학습 데이터, 숫자는 영상을 뺀 입력 크기), `images/`(step마다 손목 왼쪽 컬러 JPEG), `learner.jsonl`(2초마다 학습 상태)도 저장합니다.
-가중치는 `datasets/teleassist_learning/<learning.name>/`에 30초마다, 그리고 끝날 때 저장합니다. 학습 중에 넘기는 가중치는 메모리(`/dev/shm`)에만 둡니다.
+`learn` 실행은 `experience_rgb_chunk5x3_state17.f32`(학습 데이터, 숫자는 영상을 뺀 입력 크기), `images/`(step마다 손목 왼쪽 컬러 JPEG), `learner.jsonl`(2초마다 학습 상태)도 저장합니다.
+가중치는 `franka_realworld/outputs/<learning.name>/`에 `actor_rgb_chunk5x3_state17.pt`(인코더와 actor 추론)와 `learner_rgb_chunk5x3_state17.pt`(두 모델 및 Adam 상태 복원)로 30초마다, 그리고 끝날 때 저장합니다. 학습 중에 넘기는 가중치는 메모리(`/dev/shm`)에만 둡니다.

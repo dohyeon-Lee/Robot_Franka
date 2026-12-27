@@ -41,7 +41,9 @@ eval/run.sh --variant imitation           # train/checkpoints/의 폴더 중 하
 | `<설정>/results.json` | 저장된 policy마다의 성적 |
 | `comparison.md`, `comparison.png` | 설정이 둘 이상일 때만, 설정끼리 비교 |
 
-## policy 구조 (로봇과 같음)
+## 현재 Sim policy 구조
+
+실기 및 사용자 설계 의도와 다른 점은 [AI 인수인계 — 직전 동작 입력](HANDOFF.md)에 정리했습니다.
 
 - 입력: 카메라 대신 쓰는 특징 128 + 현재 측정 손 자세 9 + 측정 손 history 8 step × 10 + 목표 손 history 8 step × 10
   - history의 각 step은 현재 측정 손 기준 상대 자세(위치 3 + 회전 6)와 그리퍼(열린 정도 / 명령)

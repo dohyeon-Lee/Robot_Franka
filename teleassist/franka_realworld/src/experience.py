@@ -6,19 +6,19 @@ import yaml
 
 from observation import FIELDS, STATE_SIZE
 
-FEATURE_SIZE = 512
+ACTOR_FILE = f"actor_rgb_chunk5x3_state{STATE_SIZE}.pt"
+CHECKPOINT_FILE = f"learner_rgb_chunk5x3_state{STATE_SIZE}.pt"
 ROW = np.dtype([
     ("step", np.float32),                      # A jump means that the steps are not consecutive
-    ("feature", np.float32, FEATURE_SIZE),     # Frozen image feature
     ("state", np.float32, STATE_SIZE),
     *((name, np.float32, FIELDS[name]) for name in ("human", "residual", "noise", "total")),
     *((name, np.float32) for name in ("pull", "closed", "changed_by")),
 ])
-FILE_NAME = f"experience_state{STATE_SIZE}.f32"    # Rows of another policy input are never mixed in
+FILE_NAME = f"experience_rgb_chunk5x3_state{STATE_SIZE}.f32"    # Rows of another policy input are never mixed in
 
 
 class ExperienceWriter:
-    """Also keeps the original wrist images, so that another encoder can be tried later."""
+    """Write each original wrist JPEG before publishing its matching row."""
 
     def __init__(self, session):
         self.images = session / "images"
