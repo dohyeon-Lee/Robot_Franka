@@ -239,8 +239,6 @@ def summary(session):
         lines.append(f"EE 모델 차이      최대 {mismatch:.2f} mm (1 mm를 크게 넘으면 Jacobian 기준점 확인)")
     if "step" not in signals or "applied" not in signals:
         return lines + ["추종 구간이 없어 손떨림과 추종 오차는 계산하지 않았습니다."]
-    if "human" not in signals["step"]:
-        return lines + ["이전 형식의 기록이라 나머지는 계산하지 않았습니다."]
 
     step = signals["step"]
     lines.append(f"추종 시간         {len(step['t']) / config['control_hz']:.0f}초")

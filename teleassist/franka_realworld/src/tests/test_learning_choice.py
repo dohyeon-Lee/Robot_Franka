@@ -15,22 +15,10 @@ class LearningChoiceTests(unittest.TestCase):
             saved.mkdir(parents=True)
             for name in (ACTOR_FILE, CHECKPOINT_FILE):
                 (saved / name).touch()
-            legacy = saved.parent / "cup_async"
-            legacy.mkdir()
-            for name in ("actor.pt", "learner.pt"):
-                (legacy / name).touch()
-            previous = saved.parent / "cup_rgb_trainable"
-            previous.mkdir()
-            for name in ("actor_rgb.pt", "learner_rgb.pt"):
-                (previous / name).touch()
-            history = saved.parent / "cup_rgb_chunk5x3"
-            history.mkdir()
-            for name in ("actor_rgb_chunk5x3.pt", "learner_rgb_chunk5x3.pt"):
-                (history / name).touch()
-            no_action = saved.parent / "cup_rgb_chunk5x3_state10"
-            no_action.mkdir()
-            for name in ("actor_rgb_chunk5x3_state10.pt", "learner_rgb_chunk5x3_state10.pt"):
-                (no_action / name).touch()
+            other = saved.parent / "other_input"    # Made with another policy input: never offered
+            other.mkdir()
+            for name in ("actor_other.pt", "learner_other.pt"):
+                (other / name).touch()
             session = base / "session"
             session.mkdir()
             (session / FILE_NAME).write_bytes(b"sample")

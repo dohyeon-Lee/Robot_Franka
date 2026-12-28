@@ -6,9 +6,9 @@ import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "train" / "src"))
-from agent import Actor, decide             # noqa: E402  (the training code defines the world and the policy)
+from agent import Actor, Driver             # noqa: E402  (the training code defines the world and the policy)
 from learn import MOVING, steered           # noqa: E402
-from observation import Observer            # noqa: E402
+from observation import Observer, observation_size   # noqa: E402
 from world import EPISODE_STEPS, World      # noqa: E402
 
 SEED = 1000                                 # Every evaluation sees the same cups and plates
@@ -17,9 +17,10 @@ SEED = 1000                                 # Every evaluation sees the same cup
 def load(path, index):
     run = torch.load(path, weights_only=False)
     saved = run["saved"][index]
-    actor = Actor(Observer.size)
+    chunk = run["settings"].get("chunk", False)     # Older checkpoints have no chunk
+    actor = Actor(observation_size(run["settings"].get("history", 8)), chunk)
     actor.load_state_dict(saved["actor"])
-    return run, saved, actor.eval()
+    return run, saved, Driver(actor.eval(), chunk)
 
 
 def evaluate(path, index, steps, filmed, every=None):
@@ -28,17 +29,18 @@ def evaluate(path, index, steps, filmed, every=None):
     every: None for the scripted human with its trust at saving time, n for a VLA-like planner every n steps.
     """
     torch.set_num_threads(1)
-    run, saved, actor = load(path, index)
+    run, saved, driver = load(path, index)
     world = World(SEED, saved["trust"], every)
-    observer = Observer(world)
+    observer = Observer(world, run["settings"].get("history", 8))
     steering = path_m = turn = pulls = 0.0
     offsets, film = [], []
     for count in range(steps):
         if count and count % EPISODE_STEPS == 0:
             world.reset()
             observer.clear(world)
-        result = world.step(*decide(actor, observer.vector(world)))
-        observer.add(world)
+            driver.reset()
+        result = world.step(*driver.decide(observer.vector(world)))
+        observer.add(world, result)
         moved, turned = np.linalg.norm(result["human"][:3]), np.linalg.norm(result["human"][3:])
         acting = steered(result)
         steering, pulls = steering + acting, pulls + result["pull"]

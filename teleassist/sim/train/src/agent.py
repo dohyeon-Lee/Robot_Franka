@@ -1,12 +1,19 @@
 """Actor, critic and one learning step: SAC plus imitation of the executed motion."""
 import copy
 import math
+from pathlib import Path
+import sys
 
+import numpy as np
 import torch
 from torch import nn
 from torch.nn import functional as F
 
 from world import MAX_STEP
+
+# The robot code itself decides when to predict and how to blend, so both always do the same.
+sys.path.append(str(Path(__file__).resolve().parents[3] / "franka_realworld" / "src"))
+from action_chunk import HORIZON, ActionChunk     # noqa: E402
 
 GAMMA = 0.97
 BINS = 101
@@ -23,20 +30,27 @@ def mlp(inputs, hidden, outputs):
 class Actor(nn.Module):
     """Observation -> residual (6) and gripper (1) in [-1, 1], all starting at exactly zero.
 
+    With a chunk: the same for each of the next HORIZON steps, shape (..., HORIZON, 7).
+
     The world shortens a motion longer than 5 mm or 2 degrees but keeps its direction.
     """
 
-    def __init__(self, observation_size, hidden=256):
+    def __init__(self, observation_size, chunk=False, hidden=256):
         super().__init__()
-        self.network = mlp(observation_size, hidden, 14)
+        self.shape = (HORIZON, 14) if chunk else (14,)
+        self.network = mlp(observation_size, hidden, math.prod(self.shape))
         nn.init.zeros_(self.network[-1].weight)
         nn.init.zeros_(self.network[-1].bias)
 
+    def outputs(self, observation):
+        """Mean (7) and log standard deviation (7) before tanh"""
+        return self.network(observation).unflatten(-1, self.shape)
+
     def forward(self, observation):
-        return torch.tanh(self.network(observation)[..., :7])
+        return torch.tanh(self.outputs(observation)[..., :7])
 
     def sample(self, observation):
-        mean, log_std = self.network(observation).chunk(2, dim=-1)
+        mean, log_std = self.outputs(observation).chunk(2, dim=-1)
         normal = torch.distributions.Normal(mean, (-5 + 5 * torch.sigmoid(log_std)).exp())
         raw = normal.rsample()
         log_prob = normal.log_prob(raw) - 2 * (math.log(2) - raw - F.softplus(-2 * raw))
@@ -77,8 +91,10 @@ def normalise_weights(network):
 
 
 class Agent:
-    def __init__(self, observation_size, imitation, rl):
-        self.actor, self.critic = Actor(observation_size), Critic(observation_size)
+    def __init__(self, observation_size, imitation, rl, chunk=False):
+        if rl and chunk:
+            raise ValueError("RL works only without an action chunk")
+        self.actor, self.critic = Actor(observation_size, chunk), Critic(observation_size)
         self.target = copy.deepcopy(self.critic).requires_grad_(False)
         self.log_temperature = torch.tensor(math.log(0.01), requires_grad=True)
         self.imitation, self.rl = imitation, rl
@@ -129,8 +145,30 @@ class Agent:
         self.optimizers[index].step()
 
 
-@torch.no_grad()
-def decide(actor, observation):
-    """Residual (6, hand frame, SI units) and gripper wish (-1 to 1) without noise."""
-    action = actor(torch.from_numpy(observation)[None])[0].numpy().astype(float)
-    return action[:6] * MAX_STEP, action[6]
+class Driver:
+    """Residual (6, hand frame, SI units) and gripper wish (-1 to 1) of every step, without noise.
+
+    With a chunk the actor predicts only every STRIDE steps, as on the robot. In between the
+    policy follows its plan, while the human still acts at every step.
+    """
+
+    def __init__(self, actor, chunk):
+        self.actor, self.chunk = actor, ActionChunk() if chunk else None
+        self.reset()
+
+    def reset(self):
+        """At the start of an episode: forget the plan."""
+        self.count = 0
+        if self.chunk:
+            self.chunk.reset()
+
+    @torch.no_grad()
+    def predict(self, observation):
+        return self.actor(torch.from_numpy(observation)[None])[0].numpy().astype(float) * np.append(MAX_STEP, 1.0)
+
+    def decide(self, observation):
+        def predict():
+            return self.predict(observation)
+        action = self.chunk.next_action(self.count, predict) if self.chunk else predict()
+        self.count += 1
+        return action[:6], action[6]

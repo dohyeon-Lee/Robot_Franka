@@ -19,7 +19,7 @@ import yaml
 from action_chunk import ActionChunk
 from experience import ROW, ExperienceWriter
 from kinematics import FrankaArm
-from observation import (ACTION_FIELDS, ACTION_TOPIC, OBSERVATION_TOPIC, STATE_SIZE, current_state, largest_step,
+from observation import (ACTION_FIELDS, ACTION_TOPIC, OBSERVATION_TOPIC, STATE_SIZE, StateHistory, largest_step,
                          pack, unpack)
 from policy import ExplorationNoise, Policy, choose_device, live_file
 from wrist_image import HEIGHT, WIDTH, IMAGE_TOPIC, rgb_image
@@ -38,7 +38,7 @@ class PolicyNode(Node):
         self.control_hz = config["control_hz"]
         self.max_interval = 1.5 / self.control_hz
         self.noise = ExplorationNoise(config["policy"]["noise_mm"], self.max_step)
-        self.arm = FrankaArm()
+        self.history = StateHistory(FrankaArm(), self.max_step)
         self.log_file = log_file
         self.experience = experience    # Only when learning
         self.previous_step = -1
@@ -63,7 +63,7 @@ class PolicyNode(Node):
             self.noise.reset()
         self.previous_step = step
         self.last_observation = start
-        state = current_state(self.arm, observation, self.max_step)
+        state = self.history.add(observation)
         image_age = start - self.image_time
         if image_age > MAX_IMAGE_AGE_S:
             self.chunk.reset()
@@ -134,7 +134,7 @@ def main():
         node = PolicyNode(config, policy, log_file, experience)
         trained = f"{policy.updates} updates" if policy.updates else "Untrained, zero output"
         noise_mm = config["policy"]["noise_mm"]
-        notice.write_text(f"Policy 5/3 · Current state + last action ({policy.device}, {compute_ms:.0f} ms) · {trained} · "
+        notice.write_text(f"Policy 5/3 · 8-step history ({policy.device}, {compute_ms:.0f} ms) · {trained} · "
                           + (f"Noise {noise_mm:g} mm, robot moves automatically" if noise_mm else "No noise"))
         try:
             rclpy.spin(node)

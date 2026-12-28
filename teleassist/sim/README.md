@@ -7,14 +7,14 @@
 
 ```bash
 train/run.sh                              # train/config.yaml의 모든 설정 × 시드를 학습
-train/run.sh --variant imitation          # config.yaml의 variants 중 하나만 학습
+train/run.sh --variant imitation_delta    # config.yaml의 variants 중 하나만 학습
 eval/run.sh                               # 저장된 policy를 평가하고 표·그래프·영상 만들기
-eval/run.sh --variant imitation           # train/checkpoints/의 폴더 중 하나만 평가
+eval/run.sh --variant imitation_delta     # train/checkpoints/의 폴더 중 하나만 평가
 ```
 
 학습은 실시간이라 20분 분량이면 실제로 20분 걸립니다(시드는 동시에 돎).
 학습은 `train/checkpoints/<설정>/`에 체크포인트를 남기고, 평가는 그곳의 모든 설정을 읽어 `eval/outputs/<설정>/`에 결과를 씁니다.
-설정 이름은 `imitation`(모방만), `imitation_rl`(모방 + RL), `rl`(RL만)입니다. 다시 학습하면 그 설정의 체크포인트를 덮어씁니다.
+설정 이름은 `imitation_delta`(모방만), `imitation_delta_chunk`(모방 + action chunk), `imitation_delta_chunk_1step`(거기서 입력을 1 step으로), 끝에 `_avg3`이 붙은 것(정답을 3 step 평균으로), `imitation_rl`(모방 + RL), `rl`(RL만)입니다. 다시 학습하면 그 설정의 체크포인트를 덮어씁니다.
 `cpu_refactor` Slurm 할당이 있으면 자동으로 그 안에서 실행합니다. GPU는 쓰지 않습니다.
 
 | 위치 | 내용 |
@@ -43,13 +43,15 @@ eval/run.sh --variant imitation           # train/checkpoints/의 폴더 중 하
 
 ## 현재 Sim policy 구조
 
-실기 및 사용자 설계 의도와 다른 점은 [AI 인수인계 — 직전 동작 입력](HANDOFF.md)에 정리했습니다.
-
-- 입력: 카메라 대신 쓰는 특징 128 + 현재 측정 손 자세 9 + 측정 손 history 8 step × 10 + 목표 손 history 8 step × 10
-  - history의 각 step은 현재 측정 손 기준 상대 자세(위치 3 + 회전 6)와 그리퍼(열린 정도 / 명령)
-  - 목표 = GELLO + 누적 residual. step 사이 변화가 실제 명령된 움직임, 최신 목표 − 측정이 추종 지연
+- 입력 273개, 세 가지
+  - vision: 카메라 대신 쓰는 특징 128
+  - state history: 현재 측정 손 자세 9 + 최근 8 step × (현재 손 기준 상대 자세 9 + 그리퍼 열린 정도 1)
+  - actual action history: 최근 8 step × (**human + residual 이동 3 + 회전 3** + 그리퍼 명령 1). 손 좌표, residual 한도(5 mm, 2도)로 나눈 값. 적용된 탐색 노이즈 포함
+- `history: 8`은 실기와 같습니다. `history: 1`이면(2026-12-27까지의 실기 방식) 현재 손 자세 9 + 그리퍼 열린 정도 1 + 직전 action 7만 넣습니다(vision 포함 145개).
+- 2026-12-27 전에는 action 대신 목표 손 자세(GELLO + 누적 residual)의 history를 넣었습니다(297개). `eval/outputs/imitation`, `imitation_clean`은 그때의 결과이고, 그 체크포인트는 지금 코드로 평가할 수 없습니다.
 - 출력: 손 좌표 이동 3 + 회전 3 (step당 5 mm, 2도까지) + 그리퍼 1
-- 모방: 다음 3 step 실제 움직임 평균(노이즈 제외), 그리퍼는 3 step 뒤 상태. 사람이 2초 안에 되돌린 그리퍼 변경은 고쳐서 모방
+- `chunk: true`면 실기와 같은 코드(`franka_realworld/src/action_chunk.py`)로 5 step을 예측하고 3 step마다(5 Hz) 재계획합니다. 겹치는 2 step은 섞습니다. **사람과 residual 적용은 그대로 매 step(15 Hz)** 입니다. 모방 정답은 다음 5 step 각각에 대해, 그 step부터 `average` step의 평균입니다. 실기는 `average: 3`입니다. `average: 1`(각 step 그대로)은 2026-12-27까지의 실기 방식인데, 직전 동작을 이어가기만 해도 맞아서 컵 앞에서 멈추지 못했습니다(`imitation_delta_chunk`, `..._1step` 결과).
+- 모방(chunk가 없을 때): 다음 3 step 실제 움직임 평균(노이즈 제외), 그리퍼는 3 step 뒤 상태. 사람이 2초 안에 되돌린 그리퍼 변경은 고쳐서 모방
 - RL (켜면 모방 위에 더함): SAC, r = −(사람이 움직였거나 트리거를 당김) − 0.5 · (사람이 residual을 되돌린 정도), γ 0.97
 
 ## 학습 순서 (비동기, Live Imitation 방식)
@@ -64,7 +66,7 @@ eval/run.sh --variant imitation           # train/checkpoints/의 폴더 중 하
 실제 로봇 코드(`../franka_realworld/`)도 같은 방식입니다. 거기서는 추종을 멈춘 동안 학습을 쉽니다.
 
 논문과 다른 점: 논문은 성공한 에피소드가 끝나야, 그중 사람이 조종한 step만 학습합니다. 여기서는 구분 없이 모든 step을 바로 학습합니다.
-논문은 action chunk를 쓰지만 여기서는 매 step 하나씩 냅니다.
+논문은 action chunk를 쓰지만 여기서는 `chunk: true`일 때만 씁니다.
 
 ## 사람과 평가
 

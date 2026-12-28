@@ -6,7 +6,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from action_chunk import ACTION_SIZE, HORIZON, STRIDE
+from action_chunk import ACTION_SIZE, AVERAGE, HORIZON, STRIDE
 from experience import ACTOR_FILE
 from wrist_image import WIDTH, HEIGHT
 from observation import STATE_SIZE, largest_step
@@ -20,7 +20,7 @@ LIVE_FOLDER = Path("/dev/shm")    # In memory: the learner publishes many times 
 
 
 class Actor(nn.Module):
-    """Image feature + current measured state + last action -> residual as a fraction of the largest step, and the gripper.
+    """Image feature + state and action history -> residual as a fraction of the largest step, and the gripper.
 
     Starts at exactly zero.
     """
@@ -118,7 +118,8 @@ class Policy:
 
 def fixed_settings(config):
     """What the actor's input and output mean; stays the same during one learning run."""
-    return {"horizon": HORIZON, "stride": STRIDE, "vision": f"resnet18_rgb_{WIDTH}x{HEIGHT}_v1", "state_size": STATE_SIZE,
+    return {"horizon": HORIZON, "stride": STRIDE, "average": AVERAGE,
+            "vision": f"resnet18_rgb_{WIDTH}x{HEIGHT}_v1", "state_size": STATE_SIZE,
             **{name: config["residual"][name] for name in ("max_step_mm", "max_step_deg")}}
 
 

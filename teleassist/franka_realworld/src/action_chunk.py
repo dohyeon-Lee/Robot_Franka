@@ -3,6 +3,7 @@ import numpy as np
 
 HORIZON = 5
 STRIDE = 3
+AVERAGE = 3    # Steps averaged into the imitation target of each action
 ACTION_SIZE = 7
 OVERLAP = HORIZON - STRIDE
 # Interior samples of smoothstep. Neither endpoint is repeated.

@@ -16,12 +16,12 @@ import torch
 from torch.multiprocessing import get_context
 from torch.nn.utils import parameters_to_vector, vector_to_parameters
 
-from agent import GAMMA, RETURN_RANGE, Actor, Agent, decide
-from observation import Observer
+from agent import GAMMA, HORIZON, RETURN_RANGE, Actor, Agent, Driver
+from observation import Observer, observation_size
 from world import EPISODE_STEPS, MAX_STEP, World, limit
 
 LOOKAHEAD = 5                 # Steps of human motion compared with the residual
-IMITATE_AHEAD = 3             # The motion that follows an observation, averaged
+IMITATE_AHEAD = 3             # Steps averaged into one target, see Memory.wanted_after
 UNDO_STEPS = 30               # A gripper change the human reverts within 2 s was wrong
 OPPOSITION_WEIGHT = 0.5
 MOVING = (0.0015, np.radians(0.5))    # Human motion per step that counts as steering
@@ -57,10 +57,14 @@ class Noise:
 class Memory:
     """Rows in time order. Transition i: observation i, action in row i+1, judged by rows i+2 and later."""
 
-    def __init__(self, capacity):
+    def __init__(self, capacity, size, chunk=False, average=IMITATE_AHEAD):
+        self.average = average        # Steps averaged into each target
+        self.targets = np.arange(1, HORIZON + 1) if chunk else np.array([1])    # First step of each
+        # Rows that must follow an observation before it can be learned from
+        self.rows_after = max(LOOKAHEAD + 1, self.targets[-1] + average - 1)
         self.count = self.ready = 0
         self.choices = np.zeros(capacity, int)    # The first `ready` are transitions to learn from
-        self.observation = np.zeros((capacity, Observer.size), np.float32)
+        self.observation = np.zeros((capacity, size), np.float32)
         self.human, self.action, self.wanted = np.zeros((3, capacity, 7), np.float32)
         self.episode, self.reward = np.zeros((2, capacity), np.float32)
         self.policy_change = None     # Row in which the policy last changed the gripper
@@ -84,7 +88,7 @@ class Memory:
                 self.wanted[self.policy_change:i, 6] = result["closed"]
             self.policy_change = None
         self.count += 1
-        decision = i - LOOKAHEAD - 1
+        decision = i - self.rows_after
         if decision >= 0 and self.episode[decision] == episode:
             self.reward[decision] = self.judge(decision)
             self.choices[self.ready] = decision
@@ -101,10 +105,20 @@ class Memory:
                 opposed = max(opposed, -residual[part] @ motion / size)
         return -(moved + OPPOSITION_WEIGHT * opposed)
 
+    def wanted_after(self, i):
+        """For each target the mean motion of `average` steps from there, and the gripper after them.
+
+        The very next step alone is nearly the last action, which the policy sees: it would learn
+        to go on moving instead of looking at the cup.
+        """
+        rows = i[:, None] + self.targets if len(self.targets) > 1 else i + 1
+        wanted = np.mean([self.wanted[rows + k] for k in range(self.average)], axis=0)
+        wanted[..., 6] = self.wanted[rows + self.average - 1, 6]
+        return wanted
+
     def sample(self, random):
         i = self.choices[random.integers(self.ready, size=BATCH)]
-        wanted = np.mean([self.wanted[i + 1 + k] for k in range(IMITATE_AHEAD)], axis=0)
-        wanted[:, 6] = self.wanted[i + IMITATE_AHEAD, 6]
+        wanted = self.wanted_after(i)
         scale = (1 - GAMMA) * RETURN_RANGE / (1 + OPPOSITION_WEIGHT)
         batch = {"observation": self.observation[i], "next_observation": self.observation[i + 1],
                  "human": self.human[i + 1], "next_human": self.human[i + 2],
@@ -140,8 +154,9 @@ def learn(settings, capacity, seed, steps, policy, ready):
     torch.manual_seed(seed)
     torch.set_num_threads(LEARNER_THREADS)
     random = np.random.default_rng(seed)
-    agent = Agent(Observer.size, settings["imitation"], settings["rl"])
-    memory = Memory(capacity)
+    size = observation_size(settings["history"])
+    agent = Agent(size, settings["imitation"], settings["rl"], settings["chunk"])
+    memory = Memory(capacity, size, settings["chunk"], settings["average"])
     ready.set()
     while True:
         try:
@@ -162,8 +177,9 @@ def train(settings, steps, save_every, seed, report=print):
     torch.set_num_threads(1)
     random = np.random.default_rng(seed)
     world, noise = World(seed), Noise(random, settings["noise_mm"])
-    observer = Observer(world)
-    actor = Actor(Observer.size)
+    observer = Observer(world, settings["history"])
+    actor = Actor(observation_size(settings["history"]), settings["chunk"])
+    driver = Driver(actor, settings["chunk"])
 
     context = get_context("spawn")
     queue, policy, ready = context.Queue(), Policy(context, actor), context.Event()
@@ -192,13 +208,14 @@ def train(settings, steps, save_every, seed, report=print):
             if count and count % EPISODE_STEPS == 0:
                 world.reset()
                 observer.clear(world)
+                driver.reset()
                 episode += 1
                 observation = observer.vector(world)
-            residual, gripper = decide(actor, observation)
+            residual, gripper = driver.decide(observation)
             wiggle = noise.step()
             result = world.step(residual + wiggle, gripper)
             steering += steered(result)
-            observer.add(world)
+            observer.add(world, result)
             observation = observer.vector(world)
             queue.put((observation, result, wiggle, episode))
 

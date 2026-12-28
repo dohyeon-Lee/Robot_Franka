@@ -5,7 +5,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from kinematics import FrankaArm
-from observation import FIELDS, STATE_SIZE, current_state, pack, unpack
+from observation import FIELDS, STATE_SIZE, StateHistory, pack, unpack
 
 HAS_TORCH = all(importlib.util.find_spec(name) for name in ("torch", "torchvision", "cv2"))
 HOME = np.array([0.0, -0.6283, 0.0, -2.5133, 0.0, 1.8850, 0.0, 0.0])
@@ -28,33 +28,53 @@ class ObservationTests(unittest.TestCase):
         np.testing.assert_allclose(values["joints"], HOME)
         self.assertEqual(sum(map(len, values.values())), sum(FIELDS.values()))
 
-    def test_current_pose_and_measured_opening(self):
+    def test_first_state_is_a_still_hand(self):
         arm = FrankaArm()
         joints = HOME.copy()
         joints[7] = 0.25
-        state = current_state(arm, observation(joints=joints), MAX_STEP)
-        self.assertEqual((state.shape, state.dtype), ((17,), np.float32))
+        first = observation(joints=joints, closed=1.0)
+        first["total"] = MAX_STEP * 0.5    # Meaningless in the first step
+        state = StateHistory(arm, MAX_STEP).add(first)
+        self.assertEqual((state.shape, state.dtype), ((145,), np.float32))
         position, matrix = arm.hand(joints[:7])
         np.testing.assert_allclose(state[:3], (position - [0.5, 0, 0.25]) / 0.2, atol=1e-6)
         np.testing.assert_allclose(state[3:9], matrix[:, :2].ravel(), atol=1e-6)
-        self.assertEqual(state[9], 0.75)
-        self.assertEqual(current_state(arm, observation(), MAX_STEP)[9], 1)
-        self.assertEqual(current_state(arm, observation(joints=np.r_[HOME[:7], 1.0]), MAX_STEP)[9], 0)
-        np.testing.assert_array_equal(current_state(arm, observation(joints=joints), MAX_STEP), state)
+        np.testing.assert_allclose(state[9:89].reshape(8, 10), [[0] * 9 + [0.75]] * 8, atol=1e-6)
+        np.testing.assert_array_equal(state[89:].reshape(8, 7), [[0] * 6 + [1]] * 8)    # Measured open, commanded closed
 
-
-    def test_last_action_is_only_the_completed_step_including_applied_noise(self):
+    def test_history_is_newest_first_and_includes_applied_noise(self):
         arm = FrankaArm()
-        obs = observation(step=3, closed=1.0)
-        obs["total"] = MAX_STEP * [1.2, -0.5, 0.0, 0.1, -0.2, 0.3]
-        obs["noise"] = MAX_STEP * 0.25
-        obs["residual"] = MAX_STEP * 0.75
-        state = current_state(arm, obs, MAX_STEP)
-        np.testing.assert_allclose(state[10:], [1.2, -0.5, 0, 0.1, -0.2, 0.3, 1])
-        self.assertEqual(state[9], 1)  # Measured open, commanded closed.
-        obs["step"][0] = 0
-        obs["closed"][0] = 0
-        np.testing.assert_array_equal(current_state(arm, obs, MAX_STEP)[10:], [0]*6 + [-1])
+        history = StateHistory(arm, MAX_STEP)
+        hands = []
+        for step in range(12):
+            joints = HOME.copy()
+            joints[0], joints[3], joints[7] = 0.01 * step, HOME[3] + 0.02 * step, step / 20
+            obs = observation(step=step, joints=joints, closed=step % 2)
+            obs["total"] = MAX_STEP * step / 10
+            obs["noise"] = MAX_STEP * 0.25
+            hands.append(arm.hand(joints[:7]))
+            state = history.add(obs)
+        position, matrix = hands[-1]
+        for k, seen in enumerate(state[9:89].reshape(8, 10)):
+            earlier, turned = hands[11 - k]
+            np.testing.assert_allclose(seen[:3] * 0.02, matrix.T @ (earlier - position), atol=1e-6)
+            np.testing.assert_allclose(seen[3:9].reshape(3, 2) * 0.1, (matrix.T @ turned - np.eye(3))[:, :2], atol=1e-6)
+            self.assertAlmostEqual(seen[9], 1 - (11 - k) / 20, places=6)
+        for k, action in enumerate(state[89:].reshape(8, 7)):
+            np.testing.assert_allclose(action, [(11 - k) / 10] * 6 + [2 * ((11 - k) % 2) - 1], atol=1e-6)
+
+    def test_a_missed_step_or_a_new_following_session_clears_the_history(self):
+        for following in (0, 7):
+            history = StateHistory(FrankaArm(), MAX_STEP)
+            for step in range(5):
+                obs = observation(step=step, closed=1.0)
+                obs["total"] = MAX_STEP
+                history.add(obs)
+            obs = observation(step=following)
+            obs["total"] = MAX_STEP * 0.5
+            actions = history.add(obs)[89:].reshape(8, 7)
+            np.testing.assert_allclose(actions[0], [0.5 if following else 0] * 6 + [-1])
+            np.testing.assert_array_equal(actions[1:], [[0] * 6 + [-1]] * 7)
 
 
 @unittest.skipUnless(HAS_TORCH, "torch, torchvision or cv2 is not installed here")
@@ -84,7 +104,7 @@ class PolicyTests(unittest.TestCase):
         np.testing.assert_allclose(policy(rgb, state), np.tile(np.append(MAX_STEP, 1), (5, 1)), rtol=1e-6)
 
         actor = Actor()
-        self.assertEqual(actor.layers[0].in_features, 529)
+        self.assertEqual(actor.layers[0].in_features, 657)
         actor(torch.ones(2, 512), torch.ones(2, STATE_SIZE)).sum().backward()
         self.assertGreater(actor.output.weight.grad.abs().sum(), 0)
 
@@ -104,11 +124,11 @@ class PolicyTests(unittest.TestCase):
         from policy import check_settings, fixed_settings
         settings = fixed_settings(CONFIG)
         check_settings({"settings": settings}, CONFIG)
-        for saved in ({"settings": settings | {"state_size": 10}},
-                      {"settings": settings | {"max_step_mm": 3.0}}, {"settings": settings | {"state_size": 169}},
-                      {"residual": {"max_step_mm": 5.0, "max_step_deg": 2.0}}):    # The last one: an old file
+        for changed in ({"state_size": 10}, {"average": 1}, {"max_step_mm": 3.0}):
             with self.assertRaises(ValueError):
-                check_settings(saved, CONFIG)
+                check_settings({"settings": settings | changed}, CONFIG)
+        with self.assertRaises(ValueError):
+            check_settings({}, CONFIG)
 
 
 if __name__ == "__main__":

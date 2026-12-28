@@ -3,11 +3,12 @@ from functools import lru_cache
 import numpy as np
 import torch
 
-from action_chunk import HORIZON
+from action_chunk import AVERAGE, HORIZON
 from observation import HUMAN, POLICY
 from wrist_image import rgb_image
 
 CAPACITY = 200_000     # Steps, about 3.7 hours at 15 Hz
+ROWS_AFTER = HORIZON + AVERAGE - 1    # Rows needed for the targets of one row
 UNDO_STEPS = 30        # A human who reverts the gripper within 2 s says that the change was wrong
 
 
@@ -17,7 +18,7 @@ def read_rgb(path):
 
 
 class ReplayBuffer:
-    """Keeps the steps in order; row i is imitated from the HORIZON rows after it."""
+    """Keeps the steps in order; row i is imitated from the ROWS_AFTER rows after it."""
 
     def __init__(self, device, max_step, capacity=CAPACITY):
         self.device = device
@@ -45,9 +46,9 @@ class ReplayBuffer:
         self.total += len(self.choices) - before
 
     def usable_rows(self):
-        """Rows that are followed by HORIZON rows without a gap"""
+        """Rows that are followed by ROWS_AFTER rows without a gap"""
         gaps = np.concatenate([[0], np.cumsum(np.diff(self.steps[:self.size]) != 1)])
-        return np.flatnonzero(gaps[HORIZON:] == gaps[:-HORIZON])
+        return np.flatnonzero(gaps[ROWS_AFTER:] == gaps[:-ROWS_AFTER])
 
     def store(self, rows):
         closed = 2 * rows["closed"][:, None] - 1
@@ -91,7 +92,15 @@ class ReplayBuffer:
         indices = random.choice(self.choices, batch_size)
         rgb = np.stack([read_rgb(self.images[i]) for i in indices])
         row = torch.as_tensor(indices, device=self.device)
-        columns = self.columns
-        future = row[:, None] + torch.arange(1, HORIZON + 1, device=self.device)
-        return {"wanted": columns["intended"][future],
-                "rgb": torch.from_numpy(rgb).to(self.device), "state": columns["state"][row]}
+        return {"wanted": self.targets(row),
+                "rgb": torch.from_numpy(rgb).to(self.device), "state": self.columns["state"][row]}
+
+    def targets(self, row):
+        """For each action the mean motion of AVERAGE steps from there, and the gripper after them.
+
+        The next step alone is nearly the last action, which the policy sees: in the simulation it
+        learned to go on moving instead of stopping at the cup.
+        """
+        future = row[:, None] + torch.arange(1, ROWS_AFTER + 1, device=self.device)
+        steps = self.columns["intended"][future].unfold(1, AVERAGE, 1)    # Batch, HORIZON, 7, AVERAGE
+        return torch.cat([steps[:, :, :6].mean(-1), steps[:, :, 6:, -1]], dim=-1)

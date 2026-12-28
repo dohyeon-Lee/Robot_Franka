@@ -8,10 +8,18 @@ workers: 10             # 동시에 돌릴 학습 수. 하나가 CPU 3개를 씀
 base:                   # 기본 설정. variants는 여기서 바꿀 것만 적음
   imitation: 1.0        # 모방 loss의 크기. 0이면 끔
   rl: false             # true면 모방 위에 RL(SAC)을 더함
+  history: 8            # state와 action을 최근 몇 step 넣을지. 1이면 실기처럼 현재 state와 직전 action만
+  chunk: false          # true면 실기처럼 5 step을 예측하고 3 step마다 재계획 (사람은 매 step). rl과는 같이 못 씀
+  average: 3            # 모방 정답 하나를 몇 step의 평균으로 만들지. 1이면 그 step 하나만 (실기의 지금 방식)
   noise_mm: 2           # 탐색 노이즈 크기 (회전은 1 mm당 0.4도)
 
 variants:               # 학습할 설정. 체크포인트는 train/checkpoints/<설정>/seed<n>.pt (다시 학습하면 덮어씀)
-  imitation: {}
-  imitation_clean: {noise_mm: 0}    # 탐색 노이즈 없이
+  imitation_delta: {}               # action history = 매 step의 human + residual (2026-12-27부터의 입력)
+  imitation_delta_chunk: {chunk: true, average: 1}
+  imitation_delta_chunk_1step: {chunk: true, average: 1, history: 1}    # 실기와 가장 비슷한 구조
+  imitation_delta_chunk_avg3: {chunk: true}
+  imitation_delta_chunk_1step_avg3: {chunk: true, history: 1}
+  # 이전 입력(목표 자세 history)의 결과: eval/outputs/imitation, imitation_clean
+  # imitation_clean: {noise_mm: 0}  # 탐색 노이즈 없이
   # imitation_rl: {rl: true}
   # rl: {imitation: 0.0, rl: true}

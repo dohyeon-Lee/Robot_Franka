@@ -85,7 +85,7 @@ class ZeroPolicy:
     updates = 0
     def __call__(self, rgb, state):
         assert rgb.shape == (180, 320, 3)
-        assert state.shape == (17,) and state[9] == 1.0
+        assert state.shape == (145,) and state[18] == 1.0
         return np.zeros((5, 7))
     def reload(self):
         pass

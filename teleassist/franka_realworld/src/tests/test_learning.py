@@ -70,26 +70,26 @@ class ExperienceTests(unittest.TestCase):
 @unittest.skipUnless(HAS_TORCH, "torch, torchvision or cv2 is not installed here")
 class ReplayTests(unittest.TestCase):
     def test_a_row_is_used_once_its_next_steps_are_known_and_never_across_a_gap(self):
-        from replay import ReplayBuffer
+        from replay import ROWS_AFTER, ReplayBuffer
         rows = np.concatenate([steps(30, seed=1), steps(40, seed=2)])
         for portion in (1, 3, 70):
             buffer = ReplayBuffer("cpu", MAX_STEP, capacity=100)
             for start in range(0, len(rows), portion):
                 buffer.add(rows[start:start + portion], Path("."), start)
-            np.testing.assert_array_equal(buffer.choices, [*range(30 - HORIZON), *range(30, 70 - HORIZON)])
-            self.assertEqual(buffer.total, 70 - 2 * HORIZON)
+            np.testing.assert_array_equal(buffer.choices, [*range(30 - ROWS_AFTER), *range(30, 70 - ROWS_AFTER)])
+            self.assertEqual(buffer.total, 70 - 2 * ROWS_AFTER)
 
     def test_full_buffer_drops_the_oldest_steps_and_keeps_rows_aligned(self):
-        from replay import ReplayBuffer
+        from replay import ROWS_AFTER, ReplayBuffer
         rows = steps(500, seed=3)
         buffer = ReplayBuffer("cpu", MAX_STEP, capacity=100)
         for row in rows:
             buffer.add(row[None], Path("."), int(row["step"]))
         self.assertLessEqual(buffer.size, 100)
-        self.assertEqual(buffer.total, 500 - HORIZON)
+        self.assertEqual(buffer.total, 500 - ROWS_AFTER)
         self.check_targets(buffer, rows, oldest=390)
 
-    def test_imitation_target_is_the_motion_after_the_observation_without_noise(self):
+    def test_imitation_target_is_the_mean_motion_of_three_steps_without_noise(self):
         from replay import ReplayBuffer
         rows = steps(60, seed=4)
         buffer = ReplayBuffer("cpu", MAX_STEP)
@@ -108,9 +108,10 @@ class ReplayTests(unittest.TestCase):
         intended = (rows["total"] - rows["noise"]) / MAX_STEP
         self.assertEqual(batch["wanted"].shape, (64, 5, 7))
         for k in range(HORIZON):
-            future = original + k + 1
-            np.testing.assert_allclose(batch["wanted"][:, k, :6], intended[future], atol=1e-5)
-            np.testing.assert_allclose(batch["wanted"][:, k, 6], 2 * rows["closed"][future] - 1)
+            first = original + k + 1
+            mean = (intended[first] + intended[first + 1] + intended[first + 2]) / 3
+            np.testing.assert_allclose(batch["wanted"][:, k, :6], mean, atol=1e-5)
+            np.testing.assert_allclose(batch["wanted"][:, k, 6], 2 * rows["closed"][first + 2] - 1)
 
     def test_a_gripper_change_the_human_reverts_at_once_is_not_imitated(self):
         from replay import UNDO_STEPS, ReplayBuffer

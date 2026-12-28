@@ -18,7 +18,7 @@ steering:                 # 사람이 한 step에 이보다 크게 움직이면 
   moving_deg: 0.5
 
 learning:
-  name: cup_rgb_chunk5x3_state17         # 같은 이름이면 이어서 학습, 새 이름이면 처음부터
+  name: cup_rgb_chunk5x3_state145_avg3   # 같은 이름이면 이어서 학습, 새 이름이면 처음부터
   folder: outputs
 
 session_root: ../../datasets/teleassist   # 실행할 때마다 날짜 폴더 생성

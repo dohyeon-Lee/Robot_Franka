@@ -1,21 +1,22 @@
-"""What the policy sees: the camera, the measured hand, and the last 8 measured and target hands.
+"""What the policy sees: the camera, the last 8 measured hands and the last 8 actual actions.
 
-    camera feature                                   FEATURE_SIZE
-    measured hand (base frame): position 3 + rotation 6          9
-    measured history: 8 steps x (pose 9 + finger opening 1)     80
-    target history:   8 steps x (pose 9 + gripper command 1)    80
+    camera feature                                      FEATURE_SIZE
+    measured hand (base frame): position 3 + rotation 6             9
+    state history:   8 steps x (pose 9 + finger opening 1)         80
+    action history:  8 steps x (motion 6 + gripper command 1)      56
 
-The target is GELLO plus the accumulated residual. Both histories start with the present step
-and are seen from the current measured hand, so the step-to-step change of the target is the
-commanded motion (human and residual together) and its newest entry is how far the robot lags.
+An actual action is the motion of one step, human and residual together (with the exploration
+noise that was applied), in the hand frame and as a fraction of the largest residual step.
+Both histories start with the newest step: the present hand and the motion that led to it.
+
+With a history of 1, as on the robot: camera, measured hand 9, finger opening 1 and last action 7.
 """
 from collections import deque
 
 import numpy as np
 
-from world import FEATURE_SIZE
+from world import FEATURE_SIZE, MAX_STEP
 
-HISTORY = 8
 POSITION_SCALE, ROTATION_SCALE = 0.02, 0.1    # 2 cm and about 6 degrees become 1
 IDENTITY = np.eye(3)[:, :2]
 
@@ -27,27 +28,31 @@ def relative(position, matrix, hand, hand_matrix):
                            (turn[:, :2] - IDENTITY).ravel() / ROTATION_SCALE])
 
 
-class Observer:
-    size = FEATURE_SIZE + 9 + 2 * HISTORY * 10
+def observation_size(history):
+    # The newest pose of the state history is always zero; without older ones it is left out.
+    return FEATURE_SIZE + 9 + (10 * history if history > 1 else 1) + 7 * history
 
-    def __init__(self, world):
+
+class Observer:
+    def __init__(self, world, history):
+        self.history = history
         self.clear(world)
 
     def clear(self, world):
-        """At the start of an episode the past is the present, repeated."""
-        self.measured, self.target = deque(maxlen=HISTORY), deque(maxlen=HISTORY)
-        for _ in range(HISTORY):
-            self.add(world)
+        """At the start of an episode the hand has not moved: the present pose, repeated, and zero motion."""
+        self.measured, self.actions = deque(maxlen=self.history), deque(maxlen=self.history)
+        still = {"total": np.zeros(6), "closed": 1.0 if world.closed else -1.0}
+        for _ in range(self.history):
+            self.add(world, still)
 
-    def add(self, world):
-        """Call once after every world step."""
+    def add(self, world, result):
+        """Call once after every world step, with what it returned."""
         self.measured.appendleft((world.position, world.matrix, world.opening))
-        position, matrix = world.target()
-        self.target.appendleft((position, matrix, 1.0 if world.closed else -1.0))
+        self.actions.appendleft(np.append(result["total"] / MAX_STEP, result["closed"]))
 
     def vector(self, world):
         hand, hand_matrix = world.position, world.matrix
-        history = [np.append(relative(position, matrix, hand, hand_matrix), gripper)
-                   for position, matrix, gripper in (*self.measured, *self.target)]
+        states = [np.append(relative(position, matrix, hand, hand_matrix), opening)
+                  for position, matrix, opening in self.measured] if self.history > 1 else [[world.opening]]
         return np.concatenate([world.feature(), hand / 0.2, hand_matrix[:, :2].ravel(),
-                               *history]).astype(np.float32)
+                               *states, *self.actions]).astype(np.float32)
