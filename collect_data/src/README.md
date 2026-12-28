@@ -1,11 +1,17 @@
 # 데이터 수집
 
-NUC에서 `~/dohyeon/start_server.sh`를 실행한 뒤 작업 PC에서 실행합니다.
+Start `~/franka_nuc/start_server.sh` on the NUC, then run the following on the workstation.
 
 ```bash
 cd ~/dohyeon/Robot_Franka/collect_data
 ./run.sh
 ```
+
+1. Select a folder or click **+ New folder**. Search matches names and instructions.
+2. Check the **Language instruction**. Edits apply only to new episodes.
+3. Clear the workspace and support GELLO. **Start session** begins HOME setup. **Cancel** exits before hardware startup.
+
+The folder and instruction stay fixed until you end the session. The picker remembers the last folder. **Delete** moves a local folder to `datasets/.trash/` after confirmation. Use **Undo delete** before closing the picker, or move the timestamped directory back under its original name. Remote datasets are unchanged.
 
 직렬화와 스무딩은 ON으로 시작하며 수집 시작 시 ON을 확인합니다. UI 전환 버튼은 제거했습니다. NUC의 이전 `~/start_server.sh`는 이 새 수집 흐름의 HOME API를 지원하지 않습니다.
 
@@ -28,7 +34,25 @@ HOME 중에는 버튼 입력을 무시합니다. HOME 완료 후 GELLO를 Franka
 
 UI의 ‘손목캠 오류로 녹화 중단 시’에서 성공/실패를 선택할 수 있습니다. 기본값은 `saving.wrist_camera_error_outcome: failure`이며, 오류 시점의 선택을 적용합니다. 커널 기록으로 손목캠 USB 연결 해제가 확인된 경우에만 적용하고 마지막 3초는 동일하게 제외합니다. 직접 누른 실패 버튼이나 다른 장치·로봇 오류의 결과는 바꾸지 않습니다.
 
-HF 업로드는 `collect_data/send/run.sh`에서 실행합니다. 기본은 `success/`만, `--full`은 `success/`와 `failure/`를 전송하며 재인코딩하지 않습니다. 원격 구조도 `dataset_realworld/<dataset_name>/{success,failure}/lerobot/`입니다.
+### Send datasets to Hugging Face
+
+Run `./viewer/run.sh` from `collect_data`. Select a dataset folder and choose **Success only** or **Success + Failure**. The episode selector controls playback only. **Send to HF** compares the filtered folder with the private repository. **Check locally** verifies the selection without contacting Hugging Face. **Review upload** compares files against the private repository. Confirm to send only missing files and compatible dataset metadata updates. Identical files are skipped. Remote-only files or conflicting recordings block the upload. No remote files are deleted. Run `./viewer/run.sh --send FOLDER --remote-check` for a read-only comparison from the terminal.
+
+The viewer reads credentials and the private destination from `viewer/config.yaml`. On a new machine, copy `viewer/config.example.yaml` to `viewer/config.yaml` and set `hf.token` or use `HF_TOKEN`. Keep the local file private. Finish collection before uploading.
+
+Each upload uses one folder. The CLI requires one folder name under `datasets/`. Running `--send` alone stops before connecting. Neither mode reads a folder list from YAML.
+
+```bash
+# From collect_data/viewer
+./run.sh --send --auth-check
+./run.sh --send FOLDER --check
+./run.sh --send FOLDER --remote-check
+./run.sh --send FOLDER
+./run.sh --send FOLDER --full
+```
+
+The last two commands upload immediately. The default includes successes only. Add `--full` to include failures.
+
 
 UI에는 두 카메라, EEF 표시, 추종·녹화·HOME 상태와 저장 완료/대기 수를 표시합니다. success/failed는 녹화 시작 버튼이 아닙니다. 마지막 저장 후 **수집 종료 · 로컬 저장**을 누르면 대기 저장과 finalize를 기다립니다. Enter와 UI 종료 모두 로컬 저장·finalize가 끝나면 종료합니다. Hugging Face 업로드 질문과 업로드 처리는 세션 실행본에서 제거했습니다. 녹화 중 Enter 종료는 미저장 에피소드를 폐기합니다.
 

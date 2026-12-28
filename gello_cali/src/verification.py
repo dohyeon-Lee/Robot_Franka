@@ -130,7 +130,8 @@ class JointState:
             lines.append('%-9s' % name+''.join('%9.2f' % (0 if abs(v)<.005 else v) for v in values))
         lines.append('GELLO-F  '+''.join('%9.2f' % (0 if abs(v)<.005 else v) for v in self.joint_difference()))
         if self.j2_pending:
-            lines.append('J2 hold pending. Guide J2 to calibrated HOME and hold still for 0.5 s before Record.')
+            limit = math.degrees(self.cfg['max_start_joint_error_rad'])
+            lines.append(f'J2 hold pending. Support GELLO. Torque engages within +/-{limit:.1f} deg of HOME.')
         elif self.j2_confirmed:
             lines.append('J2 HOME hold ON.')
         if self.blocked_start and not self.enabled:
@@ -289,7 +290,7 @@ def _run_verification(settings, result, diagnostics=None, on_ready=None, on_stat
         print('GELLO joint QoS: '+cfg['joint_profile'],flush=True)
         if int(os.environ.get('ROS_DOMAIN_ID', '0')) != cfg['ros_domain_id']:
             raise ValueError('Active ROS_DOMAIN_ID differs from verification setting')
-        print('\nCalibration applied. Starting the GELLO driver. Support GELLO. J2 hold engages after manual alignment at HOME.', flush=True)
+        print('\nCalibration applied. Starting the GELLO driver. Support GELLO. J2 hold can engage immediately near HOME.', flush=True)
         print('Verification log:', session, flush=True)
         gello = Child(args, session/'verification_gello.log', remote=True, env=env)
         wait_ready(rclpy, node, state, [gello], cfg['startup_timeout_s'], gello_only=True, stable_s=cfg['driver_settle_s'])

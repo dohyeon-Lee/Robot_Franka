@@ -151,7 +151,7 @@ class LauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);(root/'.cache').mkdir()
             cfg=copy.deepcopy(self.cfg);cfg['pipeline']['session_root']=str(root/'sessions')
-            cfg['collector']['dataset_root']=str(root/'datasets')
+            cfg['collector'].update(dataset_root=str(root/'datasets'), dataset_name='test_demo', language_instruction='Test')
             cfg['pipeline']['startup_timeout_s']=1.
             def popen(args,**kwargs):
                 if '--worker' in args:

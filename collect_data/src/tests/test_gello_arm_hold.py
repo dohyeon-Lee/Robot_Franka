@@ -41,15 +41,10 @@ class HomeHoldTests(unittest.TestCase):
             current.assert_called_once_with(driver, 1, 50)
         return driver
 
-    def sample(self, t):
-        with patch.object(hold.time, 'monotonic', return_value=t):
-            self.node._publish_cb()
-
     def test_calibrated_home_and_encoder_turns(self):
         for shift in (0, -360, -720):
             driver = self.start(387.86+shift, 351.86+shift)
-            self.sample(0)
-            self.sample(0.5)
+            self.node._publish_cb()
             goal = driver.set_goal_position_single.call_args.args[1]
             self.assertAlmostEqual(math.degrees(goal), 387.86+shift)
             driver.set_torque_mode_ids.assert_called_with([1], True)
@@ -58,32 +53,35 @@ class HomeHoldTests(unittest.TestCase):
         for raw in (354.375, 302.26, 415.0):
             driver = self.start(raw)
             for n in range(200):
-                self.sample(n/20)
+                self.node._publish_cb()
             self.assertEqual(self.publish.call_count, 200)
             driver.set_goal_position_single.assert_not_called()
             driver.set_torque_mode_ids.assert_called_once_with([0,1], False)
-            self.angle = 387.9
-            self.sample(10)
-            self.angle = raw
-            self.sample(10.4)
-            self.angle = 387.9
-            self.sample(11)
-            self.sample(11.4)
+            self.angle = 387.86 - 11.6
+            self.node._publish_cb()
             driver.set_goal_position_single.assert_not_called()
-            self.sample(11.55)
+            self.angle = 387.86 - 11.3
+            self.node._publish_cb()
+            driver.set_torque_mode_ids.assert_called_with([1], True)
             self.angle = raw
-            self.sample(12)
+            self.node._publish_cb()
             driver.set_goal_position_single.assert_called_once()
             driver.set_torque_mode_ids.assert_called_with([1], True)
+
+    def test_leaving_range_before_enable_does_not_engage(self):
+        driver = self.start(387.86)
+        driver.set_goal_position_single.side_effect = lambda *_: setattr(self, 'angle', 410)
+        self.node._publish_cb()
+        driver.set_torque_mode_ids.assert_called_once_with([0, 1], False)
 
     def test_wrong_turn_never_enables_torque(self):
         driver = self.start(27.86)
         with self.assertRaisesRegex(RuntimeError, 'ambiguous'):
-            self.sample(0)
+            self.node._publish_cb()
         driver.set_goal_position_single.assert_not_called()
         driver.set_torque_mode_ids.assert_called_once_with([0, 1], False)
 
     def test_position_read_fault(self):
         self.start(387.86, error=1)
         with self.assertRaisesRegex(RuntimeError, 'read failed'):
-            self.sample(0)
+            self.node._publish_cb()

@@ -9,7 +9,7 @@
 | 새 장비 준비와 문제 진단 | [설치 및 인수인계 초안](docs/setup.md) |
 | 카메라 보정 및 평가 | [cam_cali/](cam_cali/src/README.md), [cam_cali/eval/](cam_cali/eval/src/README.md) |
 | GELLO 보정과 추종 검증 | [gello_cali/](gello_cali/src/README.md) |
-| 데이터 수집 및 전송 | [collect_data/](collect_data/src/README.md), `collect_data/send/` |
+| 데이터 수집 및 전송 | [collect_data/](collect_data/src/README.md), `collect_data/viewer/` |
 | 데이터 변환과 재생 | `convert_data/` |
 | 추론과 원격 지원 | `policy_inference/`, `skillVLA_inference/`, `teleassist/` |
 

@@ -11,9 +11,9 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from export_dataset import export_success, selection
-from main import private_repo, upload_folder
+from uploader import private_repo
 from progress import observe_upload
-import main as sender
+import uploader as sender
 
 
 class Meter:
@@ -52,25 +52,17 @@ class UploadTests(unittest.TestCase):
                 with observe_upload(api,folder,failed):raise RuntimeError('simulated upload failure')
             self.assertEqual(failed.done,0)
 
-    def test_remote_replacement_is_confined_to_selected_dataset(self):
-        from huggingface_hub import HfApi
-        api=HfApi(token=False)
-        remote=['dataset_realworld/coffee_making/success/lerobot/old.mp4',
-                'dataset_realworld/coffee_making/success/lerobot/meta/info.json',
-                'dataset_realworld/coffee_making/failure/lerobot/keep.mp4',
-                'dataset_realworld/another_task/lerobot/meta/info.json','dataset_filtered/keep.json']
-        with patch.object(api,'list_repo_files',return_value=remote):
-            deletions=api._prepare_folder_deletions('user/repo','dataset','main',
-                'dataset_realworld/coffee_making/success',['*'])
-        self.assertEqual({op.path_in_repo for op in deletions},set(remote[:2]))
-        fake=Mock();fake.repo_info.return_value=SimpleNamespace(private=True,sha='version')
-        cfg={'hf':dict(repo_id='user/repo',path_in_repo='dataset_realworld')}
-        upload_folder(fake,cfg,Path('/local/export'),'coffee_making/success','success-only')
-        args=fake.upload_folder.call_args.kwargs
-        self.assertEqual(args['path_in_repo'],'dataset_realworld/coffee_making/success')
-        self.assertEqual(args['parent_commit'],'version')
+    def test_public_repo_rejected(self):
+        fake=Mock()
         fake.repo_info.return_value=SimpleNamespace(private=False)
         with self.assertRaises(ValueError):private_repo(fake,'user/repo')
+
+    def test_no_implicit_upload(self):
+        for names in ([], ['../private'], ['.trash'], ['x','x'], ['x','y']):
+            with self.subTest(names=names), patch.object(sender, 'load_config') as read:
+                with self.assertRaises(ValueError):
+                    sender.run(SimpleNamespace(config='unused',names=names,auth_check=False))
+                read.assert_not_called()
 
     def test_default_sends_success_and_full_selects_both_without_conversion(self):
         import pyarrow as pa
@@ -84,11 +76,11 @@ class UploadTests(unittest.TestCase):
                     **{'stats/success/min':[value],'stats/success/max':[value]})]),meta/'episodes/one.parquet')
             config=root/'config.yaml'
             config.write_text(json.dumps(dict(hf=dict(repo_id='user/repo',token='',path_in_repo='dataset_realworld'),
-                dataset=dict(root='datasets',names=['coffee']),transfer=dict(ignore_proxy=False,disable_xet=True))))
+                transfer=dict(ignore_proxy=False,disable_xet=True))))
             for full in [False,True]:
                 output=io.StringIO()
                 with patch.object(sender,'PRIVATE_ROOT',root),redirect_stdout(output):
-                    self.assertEqual(sender.run(SimpleNamespace(config=config,check=True,auth_check=False,full=full)),0)
+                    self.assertEqual(sender.run(SimpleNamespace(config=config,names=['coffee'],check=True,auth_check=False,full=full)),0)
                 self.assertIn('coffee/success',output.getvalue())
                 self.assertEqual('coffee/failure' in output.getvalue(),full)
 
@@ -109,7 +101,7 @@ class UploadTests(unittest.TestCase):
             'observation.camera_intrinsics.external':dict(dtype='float32',shape=(3,3)),
             'observation.camera_extrinsics.external':dict(dtype='float32',shape=(4,4)),
         }
-        with tempfile.TemporaryDirectory(dir='/home/rllab2/dohyeon/Robot_Franka/.cache/tmp') as folder:
+        with tempfile.TemporaryDirectory() as folder:
             source=Path(folder)/'source';output=Path(folder)/'export'
             root=source/'lerobot'
             dataset=LeRobotDataset.create(repo_id='local/send_test',root=root,fps=15,

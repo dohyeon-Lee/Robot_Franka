@@ -72,6 +72,7 @@ from experience import FILE_NAME, ExperienceWriter, read_experience
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Bool, Float64MultiArray
 from assist_node import AssistNode
+from observation import HISTORY, largest_step
 from policy_node import IMAGE_TOPIC, PolicyNode
 from joint_transport import joint_qos
 
@@ -146,8 +147,10 @@ for step in answered:
 # The learner sees one row per answer, with the residual applied at that same step.
 rows = read_experience(session / FILE_NAME)
 assert len(rows) == len(outputs) == len(list((session / 'images').iterdir()))
-np.testing.assert_allclose(rows['state'][:, 10:16], rows['total'] / ([0.005]*3 + [np.radians(2)]*3), atol=1e-6)
-np.testing.assert_array_equal(rows['state'][:, 16], 2 * rows['closed'] - 1)
+# The final HISTORY entries are 7-D actions, newest first.
+latest = rows['state'][:, -HISTORY * 7:].reshape(len(rows), HISTORY, 7)[:, 0]
+np.testing.assert_allclose(latest[:, :6], rows['total'] / largest_step(config), atol=1e-6)
+np.testing.assert_array_equal(latest[:, 6], 2 * rows['closed'] - 1)
 applied = dict()
 for step in steps:
     applied.setdefault(step['step'], []).append(step['residual'])

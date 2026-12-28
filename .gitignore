@@ -90,7 +90,7 @@
 .DS_Store
 
 # Credentials and machine-specific calibration; sanitized examples are tracked
-/collect_data/send/config.yaml
+/collect_data/viewer/config.yaml
 /droid/droid/misc/parameters.py
 /droid/droid/calibration/calibration_info.json
 .env

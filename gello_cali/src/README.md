@@ -43,7 +43,7 @@ cd ~/dohyeon/Robot_Franka/gello_cali
 
 기존 `calibrate_offsets.py`의 드라이버와 snap 함수를 사용하고, 그 스크립트가 안내하는 HOME 보정량을 더합니다. 결과의 `joint_offsets_deg`는 데모 YAML과 같은 **절대 offset**입니다. `user trim`을 절대 offset으로 사용하지 않습니다. 이전 성공 기록의 절대 offset 숫자는 바꾸지 않고 저장 형식만 맞췄습니다.
 
-Support GELLO and keep its travel clear. J2 starts passive. Guide it to the calibrated HOME angle (normally −36°) and stay within 2° for 0.5 seconds. Wait for `J2 HOME hold ON` before pressing Record. No automatic J2 sweep is requested. The existing seven-joint alignment check still applies.
+Support GELLO and keep its travel clear. J2 hold engages immediately when J2 is within the configured alignment tolerance of calibrated HOME (normally −36°, tolerance 0.20 rad or about 11.5°). This can happen at startup or as you guide the joint into range. Wait for `J2 HOME hold ON` before pressing Record. No automatic J2 sweep is requested. The existing seven-joint alignment check still applies.
 
 The startup check compensates for whole encoder turns on J2 (with HOME hold) and J3 through J7. Only temporary offsets change. The saved calibration and the Record alignment check remain unchanged.
 

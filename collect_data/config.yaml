@@ -56,41 +56,7 @@ ui:
     eval_config: ../cam_cali/eval/config.yaml
 
 collector:
-  # Use a new dataset_name when switching between calibrated and uncalibrated data.
+  # Choose the folder and language instruction in the startup window.
   record_camera_extrinsics: true
-  dataset_name: play_data_snu_2
-  dataset_root: ../datasets
-  lerobot_repo_id: local/play_data_snu_2
-  language_instruction: "Interact with objects"  # Example: "Put the red block in the bowl."
   operator: franka_lab
   fps: 15.0
-
-# collector:
-#   # Use a new dataset_name when switching between calibrated and uncalibrated data.
-#   record_camera_extrinsics: true
-#   dataset_name: ID_task_1
-#   dataset_root: ../datasets
-#   lerobot_repo_id: local/ID_task_1
-#   language_instruction: "Throw the coffee capsule into the trash bin and press the red button"  # Example: "Put the red block in the bowl."
-#   operator: franka_lab
-#   fps: 15.0
-
-# collector:
-#   # Use a new dataset_name when switching between calibrated and uncalibrated data.
-#   record_camera_extrinsics: true
-#   dataset_name: ID_task_2
-#   dataset_root: ../datasets
-#   lerobot_repo_id: local/ID_task_2
-#   language_instruction: "Place the cup on the plate"  # Example: "Put the red block in the bowl."
-#   operator: franka_lab
-#   fps: 15.0
-
-# collector:
-#   # Use a new dataset_name when switching between calibrated and uncalibrated data.
-#   record_camera_extrinsics: true
-#   dataset_name: ID_task_3
-#   dataset_root: ../datasets
-#   lerobot_repo_id: local/ID_task_3
-#   language_instruction: "Move the coffee capsules onto the plate"  # Example: "Put the red block in the bowl."
-#   operator: franka_lab
-#   fps: 15.0

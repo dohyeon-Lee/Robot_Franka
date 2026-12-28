@@ -114,9 +114,9 @@ def load_config(path):
     for key, value in cfg['collector'].items():
         if type(value) is not type(params[key]):
             raise ValueError('collector.'+key+' must use the same type as the existing YAML')
-    if 'dataset_root' in cfg['collector']:
-        dataset = Path(cfg['collector']['dataset_root']).expanduser()
-        cfg['collector']['dataset_root'] = str((path.parent / dataset).resolve())
+    cfg['collector'].setdefault('dataset_root', str(PRIVATE_ROOT/'datasets'))
+    dataset = Path(cfg['collector']['dataset_root']).expanduser()
+    cfg['collector']['dataset_root'] = str((path.parent / dataset).resolve())
     return cfg
 
 
@@ -283,6 +283,24 @@ def wait_collection_stop(session,console,collector,local_only=False):
         time.sleep(0.05)
 
 
+def report_controller_stop(session):
+    """Called only after stopping teleop. Diagnostics must never block cleanup."""
+    path = session/'controller_stop.json'
+    try:
+        if path.exists() or not (session/'episode_flow.json').exists():
+            return
+        error = json.loads((session/'episode_flow.json').read_text()).get('error')
+        if not error or 'USB disconnected' in error or 'GELLO joint updates stopped' in error:
+            return
+        from controller_diagnosis import diagnose
+        report = diagnose(session)
+        if report:
+            write_json(path, report)
+            print(report['error'], 'Source:', report['source'], flush=True)
+    except Exception as exc:
+        print('Controller diagnosis unavailable:', type(exc).__name__, flush=True)
+
+
 def check_camera_mode(params):
     """Reject incompatible outcome datasets before starting teleoperation."""
     root = Path(params['dataset_root']) / params['dataset_name']
@@ -298,7 +316,6 @@ def check_camera_mode(params):
 
 def run(config_path):
     cfg = load_config(config_path)
-    check_camera_mode(cfg['collector'])
     # Do not allow two copies of this launcher to write the same collector.
     lock = (PRIVATE_ROOT/'.cache/collect_data.lock').open('a')
     try:
@@ -306,6 +323,23 @@ def run(config_path):
     except BlockingIOError:
         lock.close()
         raise RuntimeError('Collection already running.')
+    # Hold the same collection/upload lock while choosing or moving datasets.
+    # No session, log cleanup, or hardware startup occurs on cancellation.
+    try:
+        if cfg.get('ui', {}).get('enabled', False):
+            from dataset_picker import choose_dataset
+            selected = choose_dataset(cfg['collector'], check_camera_mode,
+                                      PRIVATE_ROOT/'.cache/collection_last_folder')
+            if selected is None:
+                lock.close()
+                return 0
+            cfg['collector'] = selected
+        if not all(cfg['collector'].get(k) for k in ('dataset_name','language_instruction')):
+            raise ValueError('Select a folder and instruction in the UI or supply both in a headless config.')
+        check_camera_mode(cfg['collector'])
+    except BaseException:
+        lock.close()
+        raise
     session = Path(cfg['pipeline']['session_root'])/datetime.now().strftime('%Y%m%d_%H%M%S_%f')
     teleop = collector = ui = console = ui_log = None
     failure = None
@@ -389,6 +423,7 @@ def run(config_path):
                     write_json(session/'ui_state.json', {'phase':'finalizing'})
                     wait_collection_stop(session,console,collector,local_only=console.local_only)
                     stop_process(teleop, timeout=90)
+                    report_controller_stop(session)
                 if not finishing and teleop.poll() is not None:
                     show_failure(session/'teleop.log')
                     raise RuntimeError(session_failure(session))
@@ -417,6 +452,7 @@ def run(config_path):
             if teleop is not None and teleop.poll() is None:
                 print('\nStopping following and GELLO. Waiting for pending saves.', flush=True)
             stop_process(teleop, timeout=90)
+            report_controller_stop(session)
         finally:
             try:
                 # Allow the existing recorder to finish an in-flight video save.

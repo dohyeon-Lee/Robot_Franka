@@ -4,5 +4,5 @@ hf:
   path_in_repo: outputs_DROID/pi05_PT/bs16_coffee_making_v3_noops_from_pi05_droid_idle/checkpoints/050000/pretrained_model
   revision: b13a3c7a7b7c3bc276872d5fb9d251d3d1fe553f
   token: ''
-  token_config: ../../collect_data/send/config.yaml
+  token_config: ../../collect_data/viewer/config.yaml
 output_dir: ../checkpoints/coffee_v3_050000

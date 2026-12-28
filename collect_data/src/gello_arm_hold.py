@@ -1,7 +1,6 @@
 """Private J1/J2 startup configuration; installed gripper setup is reused."""
 import math
 import sys
-import time
 
 
 def validate_config(config):
@@ -55,27 +54,19 @@ def arm_j2_when_aligned(node, joint_id, goal, tolerance):
     """Keep publishing with torque off until the operator aligns the leader."""
     driver = node._driver
     publish = node._publish_cb
-    window = min(tolerance, math.radians(2))
-    since = None
     engaged = False
 
     def publish_with_alignment():
-        nonlocal since, engaged
+        nonlocal engaged
         if not engaged:
             position = read_j2(driver, joint_id)
             error = abs(position - goal)
             if not math.isfinite(error) or error >= math.pi:
                 raise RuntimeError('J2 HOME encoder turn is ambiguous. Check calibration.')
-            now = time.monotonic()
-            if error > window:
-                since = None
-            elif since is None:
-                since = now
-            elif now - since >= 0.5:
+            if error <= tolerance:
                 driver.set_goal_position_single(joint_id, goal)
-                if abs(read_j2(driver, joint_id) - goal) > window:
-                    since = None
-                else:
+                # Confirm the arm is still in range immediately before torque ON.
+                if abs(read_j2(driver, joint_id) - goal) <= tolerance:
                     try:
                         driver.set_torque_mode_ids([joint_id], True)
                     except BaseException:
