@@ -1,4 +1,4 @@
-# Franka Workstation
+# Robot_Franka
 
 > Release candidate. Review [third-party terms](THIRD_PARTY.md) before redistribution. Use a separate checkout and replace the example network and account settings.
 
@@ -25,7 +25,11 @@ Use a **new** environment path for `--full`. For an existing working environment
 
 ## Daily use
 
-Follow [Collect demonstrations](docs/use.md) for pre-start checks, recording, saving, and shutdown.
+Follow [Collect demonstrations](docs/use.md) for pre-start checks and shutdown. In the collection window, select a dataset folder or enter a new folder name and language instruction.
+
+Both ZED cameras use automatic exposure and gain. The cameras capture at **30 FPS** and the dataset records at **15 FPS** by default. See [camera settings](collect_data/config.yaml) and [updating an existing installation](docs/install.md#existing-environment-or-changed-settings).
+
+Run `./collect_data/viewer/run.sh` to [watch demos or send one folder to Hugging Face](docs/use.md#watch-a-saved-demo). Select **Success only** or **Success + Failure**. Episode selection controls playback only.
 
 ## Repository layout
 
