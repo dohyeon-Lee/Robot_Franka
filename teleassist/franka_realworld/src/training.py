@@ -1,50 +1,39 @@
-"""Imitation from a small, slowly growing dataset of the real robot.
+"""Imitation as in Live Imitation (arXiv 2612.16126): large batches, no warm-up, no learning rate decay.
 
-The policy should do by itself what its residual did and what the human then corrected (replay.py). Few large updates with
-unit-norm weights, after FlashSAC (arXiv 2604.04539); LayerNorm instead of BatchNorm, because
-the actor runs on single samples while the data keeps changing.
+What is imitated is ours: what the residual did and what the human then corrected (replay.py).
 """
 import torch
-from torch import nn
-from torch.nn import functional as F
 
 from policy import build_model
 
 LEARNING_RATE = 3e-4
-ENCODER_LR = 3e-5
-SATURATION = 1.5    # Outputs beyond this (before tanh) are pushed back, so they can still change
-
-
-@torch.no_grad()
-def normalise_weights(network):
-    """Unit-norm rows before every LayerNorm keep the effective learning rate constant."""
-    layers = list(network.modules())
-    for layer, following in zip(layers, layers[1:]):
-        if isinstance(layer, nn.Linear) and isinstance(following, nn.LayerNorm):
-            layer.weight.copy_(F.normalize(layer.weight, dim=-1))
+MICRO_BATCH = 240    # The gradient of a batch is added up over parts of this size, to fit one GPU
 
 
 class Trainer:
     def __init__(self, device, config=None):
+        torch.backends.cudnn.benchmark = True    # Every batch has the same image size
         self.encoder, self.actor, self.flat = build_model(device, config)
-        self.optimizer = torch.optim.Adam([
-            {"params": self.encoder.parameters(), "lr": ENCODER_LR},
-            {"params": self.actor.parameters(), "lr": LEARNING_RATE},
-        ])
+        self.optimizer = torch.optim.AdamW([
+            {"params": self.encoder.parameters(), "weight_decay": 0.0},
+            {"params": self.actor.parameters(), "weight_decay": 1e-4},
+        ], lr=LEARNING_RATE, fused=self.flat.is_cuda)
         self.updates = 0
 
     def update(self, batch):
-        raw = self.actor.raw(self.encoder(batch["rgb"]), batch["state"])
-        action = torch.tanh(raw)
-        imitation = F.mse_loss(action, batch["wanted"].clamp(-1, 1))
-        loss = imitation + 0.01 * F.relu(raw.abs() - SATURATION).square().sum(-1).mean()
+        size, total, moved = len(batch["wanted"]), 0.0, 0.0
         self.optimizer.zero_grad(set_to_none=True)
-        loss.backward()
+        for start in range(0, size, MICRO_BATCH):
+            part = {name: value[start:start + MICRO_BATCH] for name, value in batch.items()}
+            share = len(part["wanted"]) / size
+            feature = self.encoder(part["rgb"], jitter=True)
+            loss, action = self.actor.loss(torch.cat([feature, part["state"]], -1), part["wanted"].clamp(-1, 1))
+            (loss * share).backward()
+            motion = action[..., :-1] if action.shape[-1] == 8 else action[..., :3]
+            total, moved = total + loss.detach() * share, moved + motion.norm(dim=-1).mean() * share
         self.optimizer.step()
-        normalise_weights(self.actor)
         self.updates += 1
-        motion = action[..., :-1] if action.shape[-1] == 8 else action[..., :3]
-        return {"imitation_loss": imitation.detach(), "action_size": motion.detach().norm(dim=-1).mean()}
+        return {"imitation_loss": total, "action_size": moved}
 
     def state_dict(self):
         return {"encoder": self.encoder.state_dict(), "actor": self.actor.state_dict(),

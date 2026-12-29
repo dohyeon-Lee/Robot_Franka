@@ -53,7 +53,8 @@ def main():
     for paths in found.values():
         steps = [saved["step"] for saved in torch.load(paths[0], weights_only=False)["saved"]]    # From 0
         jobs += [(path, index, filmed if path == paths[0] and step % film_every == 0 else 0, None)
-                 for path in paths for index, step in enumerate(steps)]
+                 for path in paths for index, step in enumerate(steps)
+                 if step % (config["curve_every_min"] * 900) == 0 or index >= len(steps) - 2]
         # After some learning only: before it the residual is zero and the planner alone moves 1 step in n.
         # every 0 is no planner at all, the residual alone.
         jobs += [(path, steps.index(minute * 900), filmed if path == paths[0] else 0, every)

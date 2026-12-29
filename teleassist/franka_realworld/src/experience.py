@@ -6,8 +6,8 @@ import yaml
 
 from observation import FIELDS, STATE_SIZE, action_space, model_tag, state_size
 
-ACTOR_FILE = f"actor_rgb_state{STATE_SIZE}.pt"
-CHECKPOINT_FILE = f"learner_rgb_state{STATE_SIZE}.pt"
+ACTOR_FILE = f"actor_diffusion_state{STATE_SIZE}.pt"
+CHECKPOINT_FILE = f"learner_diffusion_state{STATE_SIZE}.pt"
 ROW = np.dtype([
     ("step", np.float32),                      # A jump means that the steps are not consecutive
     ("state", np.float32, STATE_SIZE),
@@ -22,7 +22,7 @@ def filenames(config):
     space = model_tag(config)
     if space == "eef":
         return FILE_NAME, ACTOR_FILE, CHECKPOINT_FILE
-    return (f"experience_rgb_{space}.f32", f"actor_rgb_{space}.pt", f"learner_rgb_{space}.pt")
+    return (f"experience_rgb_{space}.f32", f"actor_diffusion_{space}.pt", f"learner_diffusion_{space}.pt")
 
 
 def row_type(config):

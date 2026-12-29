@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "train" / "src"))
-from agent import Actor, Driver             # noqa: E402  (the training code defines the world and the policy)
+from agent import Driver, make_actor        # noqa: E402  (the training code defines the world and the policy)
 from learn import MOVING, steered           # noqa: E402
 from observation import Observer, observation_size   # noqa: E402
 from world import EPISODE_STEPS, World      # noqa: E402
@@ -14,13 +14,20 @@ from world import EPISODE_STEPS, World      # noqa: E402
 SEED = 1000                                 # Every evaluation sees the same layouts: seeds from here on
 
 
+def histories(settings):
+    """Steps of the action and the state history; older checkpoints have no state_history."""
+    return settings.get("history", 8), settings.get("state_history")
+
+
 def load(path, index):
     run = torch.load(path, weights_only=False)
     saved = run["saved"][index]
     chunk = run["settings"].get("chunk", False)     # Older checkpoints have no chunk
-    actor = Actor(observation_size(run["settings"].get("history", 8)), chunk)
+    actor = make_actor(observation_size(*histories(run["settings"])), chunk, run["settings"].get("diffusion", False))
     actor.load_state_dict(saved["actor"])
-    return run, saved, Driver(actor.eval(), chunk)
+    driver = Driver(actor.eval(), chunk, run["settings"].get("execute", 4))
+    driver.updates = saved["updates"]
+    return run, saved, driver
 
 
 def evaluate(path, index, steps, layouts, filmed, every=None):
@@ -30,13 +37,14 @@ def evaluate(path, index, steps, layouts, filmed, every=None):
     every: None for the scripted human with its trust at saving time, n for a VLA-like planner every n steps.
     """
     torch.set_num_threads(1)
+    torch.manual_seed(SEED)                 # The diffusion policy samples
     run, saved, driver = load(path, index)
     steering = path_m = turn = pulls = 0.0
     offsets, film, trust, done = [], [], [], 0
     for count in range(layouts * steps):
         if count % steps == 0:
             world = World(SEED + count // steps, saved["trust"], every, run["settings"].get("human"))
-            observer = Observer(world, run["settings"].get("history", 8))
+            observer = Observer(world, *histories(run["settings"]))
             driver.reset()
         elif count % steps % EPISODE_STEPS == 0:
             world.reset()

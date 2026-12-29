@@ -1,55 +1,30 @@
-"""The residual policy and the exploration noise added to it."""
+"""The residual policy (model and sampling after Live Imitation) and the exploration noise added to it."""
 from pathlib import Path
 import time
 
 import numpy as np
 import torch
-from torch import nn
 
+from diffusion import EXECUTE, HORIZON, MIN_UPDATES, Denoiser, choose
 from experience import filenames
 from wrist_image import WIDTH, HEIGHT
 from observation import motion_scale, action_space, state_size, output_size
 from residual import limit_norm
-from vision import ImageEncoder
+from vision import FEATURE_SIZE, ImageEncoder
 
 NOISE_HOLD_STEPS = (3, 8)     # Friction hides noise that changes direction at every step
 NOISE_DEG_PER_MM = 0.4
-FEATURE_SIZE = 512
 LIVE_FOLDER = Path("/dev/shm")    # In memory: the learner publishes many times per second
-
-
-class Actor(nn.Module):
-    """Image feature + state and action history -> residual as a fraction of the largest step, and the gripper.
-
-    Starts at exactly zero.
-    """
-
-    def __init__(self, hidden=256, config=None):
-        super().__init__()
-        self.layers = nn.Sequential(
-            nn.Linear(FEATURE_SIZE + state_size(config), hidden), nn.LayerNorm(hidden), nn.ReLU(),
-            nn.Linear(hidden, hidden), nn.LayerNorm(hidden), nn.ReLU(),
-        )
-        self.output = nn.Linear(hidden, output_size(config))
-        nn.init.zeros_(self.output.weight)
-        nn.init.zeros_(self.output.bias)
-
-    def raw(self, feature, state):
-        """The output before tanh"""
-        return self.output(self.layers(torch.cat([feature, state], dim=-1)))
-
-    def forward(self, feature, state):
-        return torch.tanh(self.raw(feature, state))
 
 
 def build_model(device, config=None):
     """Both processes use identical parameter order and memory layout.
 
     Bind parameters to one storage before Adam is created. Live updates then
-    require just one host-to-device copy. BN statistics never change.
+    require just one host-to-device copy.
     """
     encoder = ImageEncoder().to(device, memory_format=torch.channels_last)
-    actor = Actor(config=config).to(device)
+    actor = Denoiser(FEATURE_SIZE + state_size(config), output_size(config)).to(device)
     params = [*encoder.parameters(), *actor.parameters()]
     flat = torch.empty(sum(p.numel() for p in params), device=device)
     offset = 0
@@ -82,17 +57,21 @@ class Policy:
         self.live = live
         self.loaded = None           # File and time of the weights in use
         self.published = None        # When the learner of this session made them
-        self.updates = 0    # 0: not trained, the output is exactly zero
+        self.updates = 0    # Below MIN_UPDATES the output is exactly zero
 
     @torch.inference_mode()
-    def __call__(self, rgb, state):
-        """The residual of the next step in physical units, and the gripper intent."""
+    def __call__(self, rgb, state, last=None):
+        """The residual (physical units) and the gripper intent of each of the next EXECUTE steps.
+
+        last: the output of the step before, if there was one."""
         feature = self.encoder(torch.from_numpy(rgb).to(self.device)[None])
-        action = self.actor(feature, torch.from_numpy(state).to(self.device)[None])
-        output = action[0].cpu().numpy().astype(float) * self.scale
-        if not np.isfinite(output).all():
+        observation = torch.cat([feature, torch.from_numpy(state).to(self.device)[None]], -1)
+        candidates = self.actor.sample(observation).cpu().numpy()
+        if not np.isfinite(candidates).all():
             raise FloatingPointError("Non-finite policy output")
-        return output
+        before = np.zeros(len(self.scale) - 1) if last is None else last[:-1] / self.scale[:-1]
+        plan = choose(candidates, before) * self.scale
+        return plan if self.updates >= MIN_UPDATES else np.zeros_like(plan)
 
     def reload(self):
         """Use the newest weights, if there are any."""
@@ -122,7 +101,8 @@ def fixed_settings(config):
     if action_space(config) == "joint":
         extra["max_joint_step_deg"] = config["residual"]["max_joint_step_deg"]
     return {**extra, "correction_steps": list(learning["correction_steps"]), "present_first": learning["present_first"],
-            "vision": f"resnet18_rgb_{WIDTH}x{HEIGHT}_v1", "state_size": state_size(config),
+            "vision": f"resnet34_groupnorm_rgb_{WIDTH}x{HEIGHT}",
+            "head": f"diffusion_{HORIZON}_{EXECUTE}", "state_size": state_size(config),
             **{name: config["residual"][name] for name in ("max_step_mm", "max_step_deg")}}
 
 

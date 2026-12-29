@@ -115,16 +115,17 @@ class SpaceTests(unittest.TestCase):
         for space in ("joint", "xyz"):
             cfg = settings(space)
             scale = motion_scale(cfg)
-            rows = np.zeros(13, row_type(cfg))
-            rows["step"] = np.arange(13)
-            rows["human"][10:13] = .2 * scale
-            rows["residual"][1] = .3 * scale
-            rows["closed"][3] = 1
-            buf = ReplayBuffer("cpu", scale, [9, 11], capacity=20, motion_dim=output_size(cfg)-1)
+            rows = np.zeros(17, row_type(cfg))
+            rows["step"] = np.arange(17)
+            rows["human"][10:] = .2 * scale
+            rows["residual"][1:] = .3 * scale
+            rows["closed"][3:] = 1
+            buf = ReplayBuffer("cpu", scale, [9, 11], capacity=20, motion_dim=output_size(cfg)-1,
+                               read=lambda path: np.zeros(1))
             buf.add(rows, Path("."))
             import torch
             expected = [.5] * (output_size(cfg)-1) + [1.]
-            np.testing.assert_allclose(buf.targets(torch.tensor([0]))[0], expected, atol=1e-6)
+            np.testing.assert_allclose(buf.targets(torch.tensor([0]))[0], [expected] * 5, atol=1e-6)
 
     @unittest.skipUnless(HAS_TORCH and importlib.util.find_spec("rclpy"), "ROS or torch unavailable")
     def test_policy_assist_experience_round_trip_without_ros_transport(self):
@@ -144,7 +145,7 @@ class SpaceTests(unittest.TestCase):
                 self.addCleanup(writer.file.close)
                 actor = Mock(updates=1)
                 actor.weights_age_ms.return_value = 1.
-                actor.return_value = np.r_[.001, np.zeros(output_size(cfg)-1)]
+                actor.return_value = np.tile(np.r_[.001, np.zeros(output_size(cfg)-1)], (4, 1))
                 assist = AssistNode(cfg, "best_effort", io.StringIO())
                 policy = PolicyNode(cfg, actor, io.StringIO(), writer)
                 assist.following = True

@@ -7,10 +7,9 @@
 
 ### 2026-12-27 결정 요약 (2026-12-28 수정, sim과 로봇 코드 모두 반영, 실기 미확인)
 
-- [확정] policy는 매 step 다음 step 하나를 예측한다(원스텝, 2026-12-29). 지금 정답 방식은 원스텝으로만 sim에서 시험했다.
-- [확정] 실기 영상은 RGB 320×180, ImageNet ResNet-18 전체 학습(BatchNorm 통계 고정). 배치 64, 인코더 학습률 3e-5, actor 학습률 3e-4.
-- [확정] 입력은 vision + state history 8 step + actual action(human + residual) history 8 step. 실기는 512 + 145 = 657개, sim은 128 + 145 = 273개로 vision만 다르다. 입력은 적용된 탐색 노이즈까지 포함하며 모방 정답에서는 노이즈를 뺀다.
-- [확정] 학습은 비동기(Live Imitation, arXiv 2612.16126 방식): learner가 쉬지 않고 학습하고 5번마다 배포하며, 실기 policy는 매 step 최신 가중치를 쓴다.
+- [확정] 실기 모델은 Live Imitation과 되도록 같게 한다(2026-12-30): RGB 128×128, GroupNorm ResNet-34를 처음부터 학습, diffusion head, 5 step 예측 후 4 step 실행, 배치 960, 학습률 3e-4. GPU는 한 장(5090). residual 구조, 정답, 상태 입력은 우리 방식을 유지한다.
+- [확정] 입력은 vision + state history 8 step + actual action(human + residual) history 8 step. 실기는 512 + 145 = 657개, sim은 128 + 145 = 273개로 vision만 다르다. 실기 joint 모드는 state history 없이 현재 상태만 넣는다(72개). 입력은 적용된 탐색 노이즈까지 포함하며 모방 정답에서는 노이즈를 뺀다.
+- [확정] 학습은 비동기(Live Imitation, arXiv 2612.16126 방식): 실기 learner는 초당 최대 8번 학습해 매번 배포하고, policy는 예측할 때마다 최신 가중치를 쓴다.
   논문과 달리 성공 라벨이나 사람이 조종한 구간의 구분 없이 모든 step을 바로 학습한다.
 - [확정] 로봇 코드에서 RL(critic, SAC, 보상)을 제거했다. 모방만 남긴다. RL 비교는 sim에서만 한다.
 - 아래 2026-12-15 요약과 다른 부분은 이 요약이 우선한다.

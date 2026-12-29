@@ -80,34 +80,62 @@ class ObservationTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_TORCH, "torch, torchvision or cv2 is not installed here")
 class PolicyTests(unittest.TestCase):
-    def test_wrist_image_preserves_rgb_and_aspect(self):
+    def test_wrist_image_is_rgb_in_the_size_of_the_policy_input(self):
         import cv2
         from wrist_image import rgb_image
         bgr = np.full((720, 1280, 3), [12, 80, 200], np.uint8)
         rgb = rgb_image(cv2.imencode(".jpg", bgr)[1].tobytes())
-        self.assertEqual((rgb.shape, rgb.dtype), ((180, 320, 3), np.uint8))
+        self.assertEqual((rgb.shape, rgb.dtype), ((128, 128, 3), np.uint8))
         np.testing.assert_allclose(rgb, np.full_like(rgb, [200, 80, 12]), atol=2)
         with self.assertRaises((ValueError, cv2.error)):
             rgb_image(b"broken")
 
-    def test_untrained_policy_outputs_exactly_zero_but_can_learn(self):
-        import torch
-        from policy import Actor, choose_device, Policy
+    def test_policy_stays_at_zero_until_it_has_learned_enough(self):
+        from diffusion import EXECUTE
+        from policy import MIN_UPDATES, choose_device, Policy
         policy = Policy(choose_device(), CONFIG)
         policy.reload()    # No weights yet
-        rgb = np.random.default_rng(0).integers(0, 255, (180, 320, 3), np.uint8)
+        rgb = np.random.default_rng(0).integers(0, 255, (128, 128, 3), np.uint8)
         state = np.ones(STATE_SIZE, np.float32)
-        residual = policy(rgb, state)
-        np.testing.assert_array_equal(residual, np.zeros(7))
+        for updates in (0, MIN_UPDATES - 1):
+            policy.updates = updates
+            np.testing.assert_array_equal(policy(rgb, state), np.zeros((EXECUTE, 7)))
+        policy.updates = MIN_UPDATES
+        plan = policy(rgb, state, last=np.zeros(7))
+        self.assertTrue(plan.any())
+        self.assertTrue((np.abs(plan) <= 2 * np.append(MAX_STEP, 1)).all())
         self.assertFalse(any(p.requires_grad for p in policy.encoder.parameters()))
 
-        torch.nn.init.constant_(policy.actor.output.bias, 10.0)    # Every output at its maximum
-        np.testing.assert_allclose(policy(rgb, state), np.append(MAX_STEP, 1), rtol=1e-6)
+    def test_model_has_the_size_of_live_imitation(self):
+        import torch
+        from policy import build_model
+        encoder, denoiser, _ = build_model("cpu", CONFIG)
+        convolutions = sum(p.numel() for p in encoder.parameters() if p.ndim == 4)
+        self.assertEqual(convolutions, 21_267_648)    # As in torchvision.models.resnet34
+        self.assertEqual(denoiser.input.in_features, 5 * 7 + 512 + STATE_SIZE + 256)
+        feature = encoder(torch.randint(256, (2, 128, 128, 3), dtype=torch.uint8), jitter=True)
+        self.assertEqual(feature.shape, (2, 512))
+        self.assertLessEqual(feature.abs().max(), 1)
 
-        actor = Actor()
-        self.assertEqual(actor.layers[0].in_features, 657)
-        actor(torch.ones(2, 512), torch.ones(2, STATE_SIZE)).sum().backward()
-        self.assertGreater(actor.output.weight.grad.abs().sum(), 0)
+    def test_colour_jitter_keeps_the_picture_and_differs_between_images(self):
+        import torch
+        from vision import colour_jitter
+        image = torch.rand(1, 8, 8, 3).expand(3, -1, -1, -1)
+        torch.testing.assert_close(colour_jitter(image, 0, 0, 0, 0), image, atol=1e-5, rtol=0)
+        changed = colour_jitter(image)
+        self.assertLess((changed - image).abs().mean(), 0.15)
+        self.assertGreater((changed[0] - changed[1]).abs().mean(), 1e-3)
+
+    def test_the_chosen_plan_is_smooth_and_keeps_the_gripper(self):
+        from diffusion import EXECUTE, HORIZON, choose
+        steady = np.full((HORIZON, 7), 0.5)
+        jerk = steady * np.where(np.arange(HORIZON) % 2, 3, -3)[:, None]
+        np.testing.assert_allclose(choose(np.stack([jerk, steady]), np.full(6, 0.5)), steady[:EXECUTE], atol=1e-9)
+        random = np.random.default_rng(0).uniform(-1, 1, (1, HORIZON, 7))
+        plan = choose(random, np.zeros(6))
+        np.testing.assert_array_equal(plan[:, 6], random[0, :EXECUTE, 6])
+        self.assertLess(np.abs(np.diff(plan[:, :6], n=3, axis=0)).max(),    # A cubic path
+                        np.abs(np.diff(random[0, :EXECUTE, :6], n=3, axis=0)).max())
 
     def test_noise_holds_its_direction_and_does_not_drift(self):
         from policy import ExplorationNoise

@@ -1,12 +1,16 @@
 """Actor, critic and one learning step: SAC plus imitation of the executed motion."""
 import copy
 import math
+from pathlib import Path
+import sys
 
 import numpy as np
 import torch
 from torch import nn
 from torch.nn import functional as F
 
+sys.path.append(str(Path(__file__).resolve().parents[3] / "franka_realworld/src"))
+import diffusion    # The same file as on the robot
 from action_chunk import HORIZON, ActionChunk
 from world import MAX_STEP
 
@@ -52,6 +56,10 @@ class Actor(nn.Module):
         return torch.tanh(raw), log_prob.sum(-1), mean
 
 
+def make_actor(observation_size, chunk=False, diffuse=False):
+    return diffusion.Denoiser(observation_size, 7) if diffuse else Actor(observation_size, chunk)
+
+
 class Critic(nn.Module):
     """Two value distributions for (observation, human action, executed residual and gripper)."""
 
@@ -86,10 +94,11 @@ def normalise_weights(network):
 
 
 class Agent:
-    def __init__(self, observation_size, imitation, rl, chunk=False):
-        if rl and chunk:
+    def __init__(self, observation_size, imitation, rl, chunk=False, diffuse=False):
+        if rl and (chunk or diffuse):
             raise ValueError("RL works only without an action chunk")
-        self.actor, self.critic = Actor(observation_size, chunk), Critic(observation_size)
+        self.actor, self.critic = make_actor(observation_size, chunk, diffuse), Critic(observation_size)
+        self.diffuse = diffuse
         self.target = copy.deepcopy(self.critic).requires_grad_(False)
         self.log_temperature = torch.tensor(math.log(0.01), requires_grad=True)
         self.imitation, self.rl = imitation, rl
@@ -121,6 +130,8 @@ class Agent:
                 slow.lerp_(fast, 0.01)
 
     def update_actor(self, batch):
+        if self.diffuse:
+            return self.step(0, self.actor.loss(batch["observation"], batch["wanted"].clamp(-1, 1))[0])
         action, log_prob, mean = self.actor.sample(batch["observation"])
         loss = 0.01 * F.relu(mean.abs() - SATURATION).square().sum(-1).mean()
         if self.rl:
@@ -147,13 +158,16 @@ class Driver:
     policy follows its plan, while the human still acts at every step.
     """
 
-    def __init__(self, actor, chunk):
+    def __init__(self, actor, chunk, execute=diffusion.EXECUTE):
+        self.execute = execute    # Steps of a diffusion plan that run before the next one
         self.actor, self.chunk = actor, ActionChunk() if chunk else None
+        self.diffuse = isinstance(actor, diffusion.Denoiser)
+        self.updates = 0          # That the actor has had
         self.reset()
 
     def reset(self):
         """At the start of an episode: forget the plan."""
-        self.count = 0
+        self.count, self.plan, self.last = 0, [], np.zeros(6)
         if self.chunk:
             self.chunk.reset()
 
@@ -161,7 +175,22 @@ class Driver:
     def predict(self, observation):
         return self.actor(torch.from_numpy(observation)[None])[0].numpy().astype(float) * np.append(MAX_STEP, 1.0)
 
+    @torch.no_grad()
+    def diffused(self, observation):
+        """As in franka_realworld/src/policy.py and policy_node.py"""
+        if not self.plan:
+            if self.updates < diffusion.MIN_UPDATES:
+                return np.zeros(6), 0.0
+            candidates = self.actor.sample(torch.from_numpy(observation)[None]).numpy()
+            self.plan = list(diffusion.choose(candidates, self.last, self.execute))
+        action = self.plan.pop(0)
+        self.last = action[:6]
+        return action[:6] * MAX_STEP, action[6]
+
     def decide(self, observation):
+        if self.diffuse:
+            return self.diffused(observation)
+
         def predict():
             return self.predict(observation)
         action = self.chunk.next_action(self.count, predict) if self.chunk else predict()

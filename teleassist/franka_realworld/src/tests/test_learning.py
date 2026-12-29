@@ -11,6 +11,7 @@ from observation import HUMAN, POLICY
 from steering import human_moved, steering_limits
 
 HAS_TORCH = all(importlib.util.find_spec(name) for name in ("torch", "torchvision", "cv2"))
+HORIZON = 5    # As in diffusion.py, which needs torch
 MAX_STEP = np.array([0.005] * 3 + [np.radians(2.0)] * 3)
 
 
@@ -26,6 +27,11 @@ def steps(count, seed=None):
         rows["closed"] = random.random(count) > 0.5
         rows["state"][:, 0] = np.arange(count)
     return rows
+
+
+def number(path):
+    """Instead of the image: its number"""
+    return np.array([int(path.stem)])
 
 
 def config(folder, name="a"):
@@ -72,70 +78,69 @@ class ReplayTests(unittest.TestCase):
         from replay import ReplayBuffer
         rows = np.concatenate([steps(30, seed=1), steps(40, seed=2)])
         for portion in (1, 3, 70):
-            buffer = ReplayBuffer("cpu", MAX_STEP, (5, 7), capacity=100)
+            buffer = ReplayBuffer("cpu", MAX_STEP, (5, 7), capacity=100, read=number)
             for start in range(0, len(rows), portion):
                 buffer.add(rows[start:start + portion], Path("."), start)
-            np.testing.assert_array_equal(buffer.choices, [*range(30 - 8), *range(30, 70 - 8)])
-            self.assertEqual(buffer.total, 70 - 2 * 8)
+            np.testing.assert_array_equal(buffer.choices, [*range(30 - 12), *range(30, 70 - 12)])
+            self.assertEqual(buffer.total, 70 - 2 * 12)
 
     def test_full_buffer_drops_the_oldest_steps_and_keeps_rows_aligned(self):
         from replay import ReplayBuffer
         rows = steps(500, seed=3)
-        buffer = ReplayBuffer("cpu", MAX_STEP, (5, 7), capacity=100)
+        buffer = ReplayBuffer("cpu", MAX_STEP, (5, 7), capacity=100, read=number)
         for row in rows:
             buffer.add(row[None], Path("."), int(row["step"]))
         self.assertLessEqual(buffer.size, 100)
-        self.assertEqual(buffer.total, 500 - 8)
+        self.assertEqual(buffer.total, 500 - 12)
         self.check_targets(buffer, rows, oldest=390)
 
     def test_target_is_the_residual_plus_the_later_correction_by_the_human(self):
         from replay import ReplayBuffer
         rows = steps(60, seed=4)
         for correction in ((5, 7), (0, 0), (2, 9)):
-            buffer = ReplayBuffer("cpu", MAX_STEP, correction)
+            buffer = ReplayBuffer("cpu", MAX_STEP, correction, read=number)
             buffer.add(rows, Path("."))
             self.check_targets(buffer, rows, correction=correction)
 
     def batch(self, buffer):
-        from unittest.mock import patch
-        with patch("replay.read_rgb", side_effect=lambda path: np.array([int(path.stem)])):
-            batch = buffer.sample(64, np.random.default_rng(0))
+        batch = buffer.sample(64, np.random.default_rng(0))
         original = batch["state"][:, 0].numpy().astype(int)    # Column 0 holds the row number
         np.testing.assert_array_equal(batch["rgb"][:, 0], original)
-        self.assertEqual(batch["wanted"].shape, (64, 7))
+        self.assertEqual(batch["wanted"].shape, (64, HORIZON, 7))
         return original, batch["wanted"].numpy()
 
     def check_targets(self, buffer, rows, oldest=0, correction=(5, 7)):
         original, wanted = self.batch(buffer)
         self.assertGreaterEqual(original.min(), oldest)
         for i, target in zip(original, wanted):
-            human = rows["human"][i + 1 + correction[0]:i + 2 + correction[1]].mean(0)
-            residual = rows["residual"][i + 1] - rows["noise"][i + 1]
-            np.testing.assert_allclose(target[:6], (residual + human) / MAX_STEP, atol=1e-5)
-            self.assertEqual(target[6], 2 * rows["closed"][i + 3] - 1)
+            for k in range(HORIZON):
+                human = rows["human"][i + k + 1 + correction[0]:i + k + 2 + correction[1]].mean(0)
+                residual = rows["residual"][i + k + 1] - rows["noise"][i + k + 1]
+                np.testing.assert_allclose(target[k, :6], (residual + human) / MAX_STEP, atol=1e-5)
+                self.assertEqual(target[k, 6], 2 * rows["closed"][i + k + 3] - 1)
 
     def test_a_silent_human_leaves_the_residual_as_its_own_target(self):
         from replay import ReplayBuffer
         rows = steps(60, seed=5)
         rows["human"] = 0
-        buffer = ReplayBuffer("cpu", MAX_STEP, (5, 7))
+        buffer = ReplayBuffer("cpu", MAX_STEP, (5, 7), read=number)
         buffer.add(rows, Path("."))
         original, wanted = self.batch(buffer)
-        own = (rows["residual"] - rows["noise"])[original + 1] / MAX_STEP
-        np.testing.assert_allclose(wanted[:, :6], own, atol=1e-5)
+        own = (rows["residual"] - rows["noise"])[original[:, None] + 1 + np.arange(HORIZON)] / MAX_STEP
+        np.testing.assert_allclose(wanted[..., :6], own, atol=1e-5)
 
     def test_present_first_learns_the_demonstration_and_then_only_steps_with_the_policy(self):
         from unittest.mock import patch
         from replay import ReplayBuffer
         rows = steps(300, seed=6)
         with patch("replay.DEMO_STEPS", 100):
-            buffer = ReplayBuffer("cpu", MAX_STEP, (5, 7), present_first=True, capacity=320)
-            buffer.add(rows[:180], Path("."))                 # 72 usable rows with the policy: too few
+            buffer = ReplayBuffer("cpu", MAX_STEP, (5, 7), present_first=True, capacity=320, read=number)
+            buffer.add(rows[:180], Path("."))                 # 68 usable rows with the policy: too few
             original, wanted = self.batch(buffer)
             self.assertLess(original.max(), 100)
-            present = (rows["total"] - rows["noise"])[original + 1] / MAX_STEP
-            np.testing.assert_allclose(wanted[:, :6], present, atol=1e-5)
-            np.testing.assert_array_equal(wanted[:, 6], 2 * rows["closed"][original + 3] - 1)
+            present = (rows["total"] - rows["noise"])[original[:, None] + 1 + np.arange(HORIZON)] / MAX_STEP
+            np.testing.assert_allclose(wanted[..., :6], present, atol=1e-5)
+            np.testing.assert_array_equal(wanted[:, 0, 6], 2 * rows["closed"][original + 3] - 1)
 
             buffer.add(rows[180:], Path("."), 180)
             self.assertGreaterEqual(self.batch(buffer)[0].min(), 100)
@@ -153,7 +158,7 @@ class ReplayTests(unittest.TestCase):
         late = 50 + UNDO_STEPS + 1
         rows["closed"][50:late] = 1                               # The human let go only much later
         rows["changed_by"][[50, late]] = [POLICY, HUMAN]
-        buffer = ReplayBuffer("cpu", MAX_STEP, (5, 7))
+        buffer = ReplayBuffer("cpu", MAX_STEP, (5, 7), read=number)
         for start in range(0, 200, 7):
             buffer.add(rows[start:start + 7], Path("."), start)
         gripper = buffer.columns["intended"][:200, 6].numpy()
@@ -163,19 +168,45 @@ class ReplayTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_TORCH, "torch, torchvision or cv2 is not installed here")
 class LearnerTests(unittest.TestCase):
-    def test_imitation_learns_a_constant_motion(self):
+    def test_diffusion_learns_a_motion_that_depends_on_the_observation(self):
         import torch
-        from training import Trainer
-        trainer = Trainer("cpu")
-        wanted = torch.tensor([[0.5, 0, 0, 0, 0, -0.3, 1.0]]).expand(64, -1)
-        trainer.encoder = torch.nn.Identity()  # Isolate the actor convergence test.
-        batch = {"rgb": torch.randn(64, 512), "state": torch.randn(64, trainer.actor.layers[0].in_features - 512),
-                 "wanted": wanted}
-        for _ in range(300):
-            trainer.update(batch)
-        action = trainer.actor(batch["rgb"], batch["state"])
-        torch.testing.assert_close(action[..., :6], wanted[..., :6], atol=0.05, rtol=0)
-        self.assertTrue((action[..., 6] > 0.8).all())    # Not quite 1: it must stay able to change
+        from diffusion import Denoiser, choose
+        torch.manual_seed(0)
+        denoiser = Denoiser(8, 7)
+        optimizer = torch.optim.AdamW(denoiser.parameters(), 3e-4)
+        motion = torch.tensor([0.5, 0, 0, 0, 0, -0.3, 1.0])
+        for _ in range(400):
+            sign = torch.randint(2, (256, 1)) * 2.0 - 1
+            loss, _ = denoiser.loss(sign.expand(-1, 8), (sign * motion)[:, None].expand(-1, HORIZON, -1))
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+        for sign in (-1, 1):
+            plan = choose(denoiser.sample(torch.full((1, 8), float(sign))).numpy(), np.zeros(6))
+            np.testing.assert_allclose(plan, np.tile(sign * motion.numpy(), (4, 1)), atol=0.15)
+
+    def test_the_gradient_does_not_depend_on_the_size_of_the_parts(self):
+        import torch
+        from unittest.mock import patch
+        import training
+        weights = []
+        for size in (2, 4):
+            torch.manual_seed(0)
+            trainer = training.Trainer("cpu", config(""))
+            shapes = []
+
+            def loss(observation, wanted):
+                shapes.append(len(wanted))
+                return (observation[..., :7] * 0.1 + trainer.actor.fourier[:7] - wanted[:, 0]).square().mean(), wanted
+            batch = {"rgb": torch.arange(4 * 128 * 128 * 3).reshape(4, 128, 128, 3).to(torch.uint8),
+                     "state": torch.zeros(4, 145), "wanted": torch.linspace(-1, 1, 140).reshape(4, HORIZON, 7)}
+            with patch.object(training, "MICRO_BATCH", size), patch.object(trainer.actor, "loss", loss), \
+                    patch("vision.colour_jitter", side_effect=lambda image: image):
+                trainer.optimizer.param_groups[0]["foreach"] = False
+                trainer.update(batch)
+            self.assertEqual(shapes, [size] * (4 // size))
+            weights.append(trainer.encoder.first.weight.grad.clone())
+        torch.testing.assert_close(*weights, atol=1e-6, rtol=1e-2)
 
     def learner_session(self, folder):
         import learner as module
@@ -192,15 +223,15 @@ class LearnerTests(unittest.TestCase):
 
         for present_first in (False, True):
             learner = Learner.__new__(Learner)
-            learner.buffer = ReplayBuffer("cpu", MAX_STEP, [9, 11], present_first, capacity=1100)
-            rows = steps(1012)
+            learner.buffer = ReplayBuffer("cpu", MAX_STEP, [9, 11], present_first, capacity=1100, read=number)
+            rows = steps(1016)
             learner.last_step = time.monotonic()
-            learner.buffer.add(rows[:12], Path("."))
+            learner.buffer.add(rows[:16], Path("."))
             self.assertFalse(learner.ready())
-            learner.buffer.add(rows[12:13], Path("."), 12)
+            learner.buffer.add(rows[16:17], Path("."), 16)
             self.assertEqual(len(learner.buffer), 1)
             self.assertEqual(learner.ready(), not present_first)
-            learner.buffer.add(rows[13:], Path("."), 13)
+            learner.buffer.add(rows[17:], Path("."), 17)
             self.assertTrue(learner.ready())
 
     def test_rate_limit_publishes_each_update_without_catching_up(self):
@@ -238,20 +269,19 @@ class LearnerTests(unittest.TestCase):
                 (session / "images" / f"{i:06d}.jpg").write_bytes(jpeg)
             steps(80, seed=4).tofile(session / FILE_NAME)
             learner.read_new_steps()
-            inputs = torch.ones(1, 512), torch.ones(1, learner.buffer.columns["state"].shape[1])
-            self.assertFalse(learner.trainer.actor(*inputs).any())
+            inputs = torch.ones(1, 512 + 145), torch.ones(1, HORIZON, 7), torch.tensor([3])
+            before = learner.trainer.actor(*inputs).detach()
             self.assertTrue(learner.ready())
-            net = learner.trainer.encoder.network
-            conv = net.conv1.weight.detach().clone()
-            mean = net.bn1.running_mean.clone()
+            net = learner.trainer.encoder
+            conv = net.first.weight.detach().clone()
             for _ in range(3):
                 learner.update()
-            self.assertFalse(torch.equal(conv, net.conv1.weight))
-            torch.testing.assert_close(mean, net.bn1.running_mean)
+            self.assertFalse(torch.equal(conv, net.first.weight))
+            self.assertIn("residual starts", learner.status())
             with patch.object(module, "IDLE_S", 0.0):    # Nothing new since then, as while waiting at HOME
                 self.assertFalse(learner.ready())
             action = learner.trainer.actor(*inputs)
-            self.assertTrue(action.any())
+            self.assertFalse(torch.equal(action, before))
             record = learner.report()
             self.assertIsNotNone(record["moved"])
             self.assertIn("imitation_loss", record)
@@ -260,7 +290,7 @@ class LearnerTests(unittest.TestCase):
             saved = Policy("cpu", config(folder))
             saved.reload()
             torch.testing.assert_close(saved.actor(*inputs), action)
-            torch.testing.assert_close(saved.encoder.network.conv1.weight, net.conv1.weight)
+            torch.testing.assert_close(saved.encoder.first.weight, net.first.weight)
 
             later = module.Learner(config(folder), folder / "sessions/2", "cpu")
             self.assertEqual((later.trainer.updates, later.buffer.total),

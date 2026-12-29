@@ -1,18 +1,19 @@
-"""Replay states on device and a bounded RGB cache in host RAM."""
-from functools import lru_cache
+"""The steps of a learning run, images included, on the device that trains."""
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 import torch
 
+from diffusion import HORIZON
 from observation import HUMAN, POLICY
 from wrist_image import rgb_image
 
-CAPACITY = 200_000     # Steps, about 3.7 hours at 15 Hz
+CAPACITY = 200_000     # Steps, about 3.7 hours at 15 Hz. The images then take 10 GB
 DEMO_STEPS = 1000      # Only for the optional present_first schedule
 GRIPPER_AHEAD = 3      # The gripper target is its state this many steps after the observation
 UNDO_STEPS = 30        # A human who reverts the gripper within 2 s says that the change was wrong
 
 
-@lru_cache(maxsize=8192)  # Up to 1.32 GiB on host, independent of GPU capacity
 def read_rgb(path):
     return rgb_image(path.read_bytes())
 
@@ -24,16 +25,17 @@ class ReplayBuffer:
     present_first: learn the start of the run, where the human drives alone, as a plain demonstration
     """
 
-    def __init__(self, device, max_step, correction_steps, present_first=False, capacity=CAPACITY, motion_dim=None):
-        self.device = device
+    def __init__(self, device, max_step, correction_steps, present_first=False, capacity=CAPACITY, motion_dim=None,
+                 read=read_rgb):
+        self.device, self.read = device, read
         self.max_step = max_step
         self.motion_dim = motion_dim or len(max_step)
         self.first, self.last = correction_steps
-        self.rows_after = max(1 + self.last, GRIPPER_AHEAD)
+        self.rows_after = max(HORIZON + self.last, GRIPPER_AHEAD + HORIZON - 1)
         self.demonstration = DEMO_STEPS if present_first else 0    # Rows at the start with the human alone
         self.min_transitions = self.demonstration or 1
         self.capacity = capacity
-        self.images = []
+        self.images = None                            # Grows by doubling
         self.columns = None                           # name: tensor with `capacity` rows
         self.size = 0
         self.steps = np.zeros(capacity)               # Step number of each row; a jump is a gap
@@ -49,7 +51,7 @@ class ReplayBuffer:
         if self.size + len(rows) > self.capacity:
             self.drop_oldest(max(self.capacity // 4, self.size + len(rows) - self.capacity))
         before = len(self.choices)
-        self.images.extend(session / "images" / f"{i:06d}.jpg" for i in range(start, start + len(rows)))
+        self.store_images([session / "images" / f"{i:06d}.jpg" for i in range(start, start + len(rows))])
         self.store(rows)
         self.choices = self.usable_rows()
         self.total += len(self.choices) - before
@@ -58,6 +60,18 @@ class ReplayBuffer:
         """Rows that are followed by `rows_after` rows without a gap"""
         gaps = np.concatenate([[0], np.cumsum(np.diff(self.steps[:self.size]) != 1)])
         return np.flatnonzero(gaps[self.rows_after:] == gaps[:-self.rows_after])
+
+    def store_images(self, paths):
+        with ThreadPoolExecutor(4) as pool:
+            new = torch.as_tensor(np.stack(list(pool.map(self.read, paths))), device=self.device)
+        end = self.size + len(new)
+        if self.images is None or end > len(self.images):
+            larger = torch.empty(min(max(1024, 2 * end), self.capacity), *new.shape[1:],
+                                 dtype=new.dtype, device=self.device)
+            if self.images is not None:
+                larger[:self.size] = self.images[:self.size]
+            self.images = larger
+        self.images[self.size:end] = new
 
     def store(self, rows):
         closed = 2 * rows["closed"][:, None] - 1
@@ -90,10 +104,9 @@ class ReplayBuffer:
             self.policy_change = None
 
     def drop_oldest(self, count):
-        for column in self.columns.values():
+        for column in (self.images, *self.columns.values()):
             column[:self.size - count] = column[count:self.size].clone()
         self.steps[:self.size - count] = self.steps[count:self.size].copy()
-        del self.images[:count]
         self.size -= count
         self.demonstration = max(0, self.demonstration - count)
         self.choices = self.usable_rows()
@@ -106,21 +119,19 @@ class ReplayBuffer:
             alone = np.searchsorted(choices, self.demonstration)
             choices = choices[alone:] if len(choices) - alone >= DEMO_STEPS else choices[:alone]
         indices = random.choice(choices, batch_size)
-        rgb = np.stack([read_rgb(self.images[i]) for i in indices])
         row = torch.as_tensor(indices, device=self.device)
-        return {"wanted": self.targets(row),
-                "rgb": torch.from_numpy(rgb).to(self.device), "state": self.columns["state"][row]}
+        return {"wanted": self.targets(row), "rgb": self.images[row], "state": self.columns["state"][row]}
 
     def targets(self, row):
-        """The residual of the next step plus what the human did about it, and the gripper.
+        """For each of the next HORIZON steps: its residual plus what the human did about it, and the gripper.
 
         The human sees a residual only after the delay of the robot and reacts later still, so the mean
         human motion of the `correction_steps` after it belongs to it. When the human leaves the policy
         alone, the residual was right. The same as in sim/train/src/learn.py.
         """
-        action, intended = row + 1, self.columns["intended"]
-        later = action[:, None] + torch.arange(self.first, self.last + 1, device=self.device)
-        motion = self.columns["residual"][action] + self.columns["human"][later].mean(1)
+        action, intended = row[:, None] + 1 + torch.arange(HORIZON, device=self.device), self.columns["intended"]
+        later = action[..., None] + torch.arange(self.first, self.last + 1, device=self.device)
+        motion = self.columns["residual"][action] + self.columns["human"][later].mean(2)
         alone = row < self.demonstration
-        motion = torch.where(alone[:, None], intended[action, :-1], motion)
-        return torch.cat([motion[:, :self.motion_dim], intended[row + GRIPPER_AHEAD, -1:]], dim=-1)
+        motion = torch.where(alone[:, None, None], intended[action, :-1], motion)
+        return torch.cat([motion[..., :self.motion_dim], intended[action - 1 + GRIPPER_AHEAD, -1:]], dim=-1)

@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 
 IMAGE_TOPIC = "/droid_ros/camera/wrist_left/image_raw/compressed"
-WIDTH, HEIGHT = 320, 180
+WIDTH, HEIGHT = 128, 128    # As in Live Imitation. The full frame, so 16:9 is squeezed into a square
 
 
 def decode_wrist(jpeg):
@@ -18,6 +18,6 @@ def rgb_image(jpeg):
 
 
 def policy_pixels(image):
-    """Resize the full 16:9 wrist frame before converting OpenCV BGR to RGB."""
+    """The full wrist frame in the size of the policy input, OpenCV BGR to RGB."""
     resized = cv2.resize(image, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
     return cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)

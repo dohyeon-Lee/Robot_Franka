@@ -1,5 +1,7 @@
 """Answers every observation (15 Hz) with the residual for the next step.
 
+The policy predicts several steps at once (diffusion.py) and is asked again when they have run.
+
 Without a fresh wrist image nothing is published, which the assist node treats as zero.
 """
 import argparse
@@ -21,7 +23,7 @@ from kinematics import FrankaArm
 from observation import (ACTION_FIELDS, ACTION_TOPIC, OBSERVATION_TOPIC, StateHistory, largest_step,
                          JOINT_ACTION, JOINT_FIELDS, FIELDS, JointHistory, action_space, motion_scale, state_size,
                          pack, unpack)
-from policy import ExplorationNoise, Policy, choose_device, live_file
+from policy import MIN_UPDATES, ExplorationNoise, Policy, choose_device, live_file
 from wrist_image import HEIGHT, WIDTH, IMAGE_TOPIC, rgb_image
 
 MAX_IMAGE_AGE_S = 0.3
@@ -45,6 +47,7 @@ class PolicyNode(Node):
         self.log_file = log_file
         self.experience = experience    # Only when learning
         self.previous_step = -1
+        self.forget_plan()
         self.jpeg = None
         self.image_time = -np.inf
 
@@ -52,6 +55,9 @@ class PolicyNode(Node):
         self.action_pub = self.create_publisher(Float64MultiArray, ACTION_TOPIC, 1)
         self.create_subscription(CompressedImage, IMAGE_TOPIC, self.on_image, latest_only)
         self.create_subscription(Float64MultiArray, OBSERVATION_TOPIC, self.on_observation, 1)
+
+    def forget_plan(self):
+        self.plan, self.last = [], None    # Outputs for the next steps, and that of the step before
 
     def on_image(self, msg):
         self.jpeg = bytes(msg.data)
@@ -65,6 +71,7 @@ class PolicyNode(Node):
         observation = unpack(msg.data, fields)
         step = int(observation["step"][0])
         if step != self.previous_step + 1 or start - self.last_observation > self.max_interval:
+            self.forget_plan()
             if self.noise is not None:
                 self.noise.reset()
         self.previous_step = step
@@ -72,13 +79,17 @@ class PolicyNode(Node):
         state = self.history.add(observation)
         image_age = start - self.image_time
         if image_age > MAX_IMAGE_AGE_S:
+            self.forget_plan()
             self.log(start, observation, image_age_ms=None)
             return
 
-        self.policy.reload()
-        output = self.policy(rgb_image(self.jpeg), state)
+        predicted = not self.plan
+        if predicted:
+            self.plan = list(self.policy(rgb_image(self.jpeg), state, self.last))
+        output = self.last = self.plan.pop(0)
         elapsed = time.monotonic() - start
         if elapsed >= 1 / self.control_hz or image_age + elapsed > MAX_IMAGE_AGE_S:
+            self.forget_plan()
             self.log(start, observation, image_age_ms=image_age * 1000, late=True, compute_ms=elapsed * 1000)
             return
         residual = output[:-1]
@@ -90,7 +101,7 @@ class PolicyNode(Node):
         self.action_pub.publish(Float64MultiArray(data=pack(
             fields, residual=residual, gripper=output[-1], noise=noise)))
         self.log(start, observation, image_age_ms=image_age * 1000,
-                 compute_ms=(time.monotonic() - start) * 1000,
+                 **({"compute_ms": (time.monotonic() - start) * 1000} if predicted else {}),
                  updates=self.policy.updates, weights_age_ms=self.policy.weights_age_ms(), output=output.tolist(), noise=noise.tolist())
 
         # After the answer, so that writing does not delay the residual.
@@ -102,6 +113,8 @@ class PolicyNode(Node):
                     seen[key] = observation["joint_" + key]
                 seen["noise"] = np.zeros(7)
             self.experience.add(self.jpeg, **seen, state=state)
+        if not self.plan:    # The next step predicts again: with the newest weights
+            self.policy.reload()
 
     def log(self, start, observation, **values):
         record = {"t": start, "step": int(observation["step"][0]), **values}
@@ -138,7 +151,8 @@ def main():
     with (args.session / "policy.jsonl").open("w") as log_file:
         experience = ExperienceWriter(args.session, config) if config["mode"] == "learn" else None
         node = PolicyNode(config, policy, log_file, experience)
-        trained = f"{policy.updates} updates" if policy.updates else "Untrained, zero output"
+        trained = (f"{policy.updates} updates" if policy.updates >= MIN_UPDATES else
+                   f"Zero output until {MIN_UPDATES} updates")
         noise_mm = config["policy"]["noise_mm"]
         notice.write_text(f"Policy {node.space.upper()} ({policy.device}, {compute_ms:.0f} ms) · {trained} · "
                           + (f"Noise {noise_mm:g} mm, robot moves automatically" if noise_mm else "No noise"))

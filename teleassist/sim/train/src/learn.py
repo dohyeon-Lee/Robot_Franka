@@ -16,7 +16,7 @@ import torch
 from torch.multiprocessing import get_context
 from torch.nn.utils import parameters_to_vector, vector_to_parameters
 
-from agent import GAMMA, HORIZON, RETURN_RANGE, Actor, Agent, Driver
+from agent import GAMMA, HORIZON, RETURN_RANGE, Agent, Driver, make_actor
 from observation import Observer, observation_size
 from world import EPISODE_STEPS, MAX_STEP, World, limit
 
@@ -58,7 +58,8 @@ class Memory:
     """Rows in time order. Transition i: observation i, action in row i+1, judged by rows i+2 and later."""
 
     def __init__(self, capacity, size, chunk=False, average=IMITATE_AHEAD, correction=None, blend=False,
-                 present_first=False):
+                 present_first=False, batch=BATCH):
+        self.batch = batch
         self.average = average        # Steps averaged into each target
         self.correction = correction  # First and last step after an action in which the human corrects it
         self.blend = blend            # Look that far ahead only as far as the residual does the moving
@@ -151,7 +152,7 @@ class Memory:
         if self.present_first:        # The demonstration, until there are as many steps with the policy
             alone = np.searchsorted(self.choices[:self.ready], WARMUP)
             first, last = (alone, self.ready) if self.ready - alone >= WARMUP else (0, alone)
-        i = self.choices[random.integers(first, last, size=BATCH)]
+        i = self.choices[random.integers(first, last, size=self.batch)]
         wanted = self.wanted_after(i)
         scale = (1 - GAMMA) * RETURN_RANGE / (1 + OPPOSITION_WEIGHT)
         batch = {"observation": self.observation[i], "next_observation": self.observation[i + 1],
@@ -186,20 +187,24 @@ class Policy:
 def learn(settings, capacity, seed, steps, policy, ready):
     """The learner process: never waits for the control loop, which never waits for it."""
     torch.manual_seed(seed)
-    torch.set_num_threads(LEARNER_THREADS)
+    torch.set_num_threads(LEARNER_THREADS * (3 if settings["diffusion"] else 1))
     random = np.random.default_rng(seed)
-    size = observation_size(settings["history"])
-    agent = Agent(size, settings["imitation"], settings["rl"], settings["chunk"])
-    memory = Memory(capacity, size, settings["chunk"], settings["average"],
-                    settings["correction"], settings["blend"], settings["present_first"])
+    size = observation_size(settings["history"], settings["state_history"])
+    agent = Agent(size, settings["imitation"], settings["rl"], settings["chunk"], settings["diffusion"])
+    memory = Memory(capacity, size, settings["chunk"] or settings["diffusion"], settings["average"],
+                    settings["correction"], settings["blend"], settings["present_first"], settings["batch"])
+    rate, due = settings["updates_per_s"], 0.0
     ready.set()
     while True:
         try:
             while True:
-                memory.add(*steps.get(block=memory.ready <= WARMUP))
+                memory.add(*steps.get(block=memory.ready <= settings["start_after"]))
         except Empty:
             pass
-        for _ in range(UPDATES_PER_PUBLISH):
+        if rate:                      # As on the robot: publish each update, never catch up
+            time.sleep(max(0.0, due - time.monotonic()))
+            due = time.monotonic() + 1 / rate
+        for _ in range(1 if rate else UPDATES_PER_PUBLISH):
             # With RL the critic learns alone first, so the actor does not follow an untrained critic.
             agent.update(memory.sample(random), train_actor=not settings["rl"] or agent.updates >= CRITIC_ONLY)
         policy.publish(agent)
@@ -212,9 +217,12 @@ def train(settings, steps, save_every, seed, report=print):
     torch.set_num_threads(1)
     random = np.random.default_rng(seed)
     world, noise = World(seed, human=settings["human"]), Noise(random, settings["noise_mm"])
-    observer = Observer(world, settings["history"])
-    actor = Actor(observation_size(settings["history"]), settings["chunk"])
-    driver = Driver(actor, settings["chunk"])
+    observer = Observer(world, settings["history"], settings["state_history"])
+    actor = make_actor(observation_size(settings["history"], settings["state_history"]), settings["chunk"],
+                       settings["diffusion"])
+    driver = Driver(actor, settings["chunk"], settings["execute"])
+    if settings["diffusion"]:
+        torch.set_num_threads(2)            # Sampling at every step would not fit into 1/15 s with one
 
     context = get_context("spawn")
     queue, policy, ready = context.Queue(), Policy(context, actor), context.Event()
@@ -229,6 +237,7 @@ def train(settings, steps, save_every, seed, report=print):
         due = time.monotonic()
         for count in range(steps + 1):
             updates, age = policy.load(actor)
+            driver.updates = updates
             if updates:
                 ages.append(age)
             if count % save_every == 0:

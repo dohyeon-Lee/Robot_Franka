@@ -1,15 +1,18 @@
 """Check the real policy imports and CUDA computation without starting ROS or moving the robot."""
 import argparse
 from pathlib import Path
+from threading import Thread
+import time
 
 import torch
 
+from diffusion import HORIZON
 from experience import filenames
 from observation import state_size, output_size
-from learner import BATCH_SIZE
+from learner import BATCH_SIZE, MAX_UPDATES_PER_S
 from training import Trainer
 from launch import ROOT, load_config
-from policy import Policy, check_settings, choose_device
+from policy import MIN_UPDATES, Policy, check_settings, choose_device
 from policy_node import measure_compute_ms
 from wrist_image import HEIGHT, WIDTH
 
@@ -43,11 +46,29 @@ def main():
             raise ValueError("Policy and learner checkpoints do not match")
     batch = {"rgb": torch.randint(256, (BATCH_SIZE, HEIGHT, WIDTH, 3), dtype=torch.uint8, device=device),
              "state": torch.randn(BATCH_SIZE, state_size(config), device=device),
-             "wanted": torch.randn(BATCH_SIZE, output_size(config), device=device)}
-    metrics = trainer.update(batch)
+             "wanted": torch.rand(BATCH_SIZE, HORIZON, output_size(config), device=device) * 2 - 1}
+    for _ in range(3):    # The first ones are slow
+        metrics = trainer.update(batch)
+    torch.cuda.synchronize()
+    seconds = []    # Per update
+
+    def train(count=20):
+        start = time.monotonic()
+        for _ in range(count):
+            trainer.update(batch)
+        torch.cuda.synchronize()
+        seconds.append((time.monotonic() - start) / count)
+
+    training = Thread(target=train)
+    training.start()
+    busy_ms = measure_compute_ms(policy)
+    training.join()
+    rate = min(MAX_UPDATES_PER_S, 1 / seconds[0])
+    print(f"Policy while training (max of 20): {busy_ms:.1f} ms · update {seconds[0] * 1000:.0f} ms, "
+          f"about {rate:.1f} per second · residual starts after about {MIN_UPDATES / rate:.0f} s of teleop · "
+          f"GPU memory {torch.cuda.max_memory_allocated() / 2**30:.1f} GB")
     if not torch.isfinite(metrics["imitation_loss"]):
         raise RuntimeError("CUDA 학습 검사에서 유효하지 않은 손실이 발생했습니다.")
-    torch.cuda.synchronize()
     print("CUDA inference and training OK")
 
 

@@ -9,7 +9,13 @@ base:                   # 기본 설정. variants는 여기서 바꿀 것만 적
   imitation: 1.0        # 모방 loss의 크기. 0이면 끔
   rl: false             # true면 모방 위에 RL(SAC)을 더함
   history: 8            # state와 action을 최근 몇 step 넣을지. 1이면 현재 state와 직전 action만
+  state_history: null   # state만 최근 몇 step 넣을지. 1이면 현재 state만 (action은 history대로). null이면 history와 같음
   chunk: false          # true면 5 step을 예측하고 3 step마다 재계획 (사람은 매 step). rl과는 같이 못 씀
+  diffusion: false      # true면 실기와 같은 diffusion policy: 5 step을 예측하고 4 step마다 재계획
+  execute: 4            # diffusion일 때 예측한 5 step 중 몇 step을 실행하고 재계획할지. 1이면 매 step 재계획
+  batch: 256            # 업데이트 한 번에 쓰는 step 수
+  updates_per_s: null   # 초당 최대 업데이트. null이면 쉬지 않고 학습. 실기는 8
+  start_after: 1000     # 이만큼 step이 모이면 학습 시작. 실기는 1
   average: 3            # 모방 정답 하나를 몇 step의 평균으로 만들지. 1이면 그 step 하나만
   correction: null      # [5, 7]이면 정답 = 그 step의 residual + 5~7 step 뒤 사람 동작의 평균. null이면 실제 움직임(average)
   blend: false          # true면 residual의 비중만큼만 당김: residual이 작으면 지금(0~2 step) 사람, 크면 correction 구간의 사람
@@ -40,6 +46,18 @@ variants:               # 학습할 설정. 체크포인트는 train/checkpoints
   target_present_quiet: {correction: [5, 7], present_first: true, noise_mm: 0}
   plan_quiet: {correction: [5, 7], noise_mm: 0, human: {anticipates: true}}
   plan_present_quiet: {correction: [5, 7], present_first: true, noise_mm: 0, human: {anticipates: true}}
+  # 입력에서 이력 빼기 (target_quiet, plan_quiet와 입력만 다름)
+  target_now_state: {correction: [5, 7], noise_mm: 0, state_history: 1}    # 현재 state + action 8 step
+  target_now_only: {correction: [5, 7], noise_mm: 0, history: 1}           # 현재 state + 직전 action
+  plan_now_state: {correction: [5, 7], noise_mm: 0, state_history: 1, human: {anticipates: true}}
+  plan_now_only: {correction: [5, 7], noise_mm: 0, history: 1, human: {anticipates: true}}
+  # 실기의 학습 속도로, 이전 실기 모델(원스텝 MLP)과 Live Imitation 모델(diffusion + chunk)
+  target_mlp8: {correction: [5, 7], noise_mm: 0, batch: 64, updates_per_s: 8, start_after: 1}
+  target_diffusion: {correction: [5, 7], noise_mm: 0, diffusion: true, batch: 960, updates_per_s: 8, start_after: 1}
+  target_diffusion_every: {correction: [5, 7], noise_mm: 0, diffusion: true, execute: 1, batch: 960, updates_per_s: 8, start_after: 1}
+  plan_mlp8: {correction: [5, 7], noise_mm: 0, batch: 64, updates_per_s: 8, start_after: 1, human: {anticipates: true}}
+  plan_diffusion: {correction: [5, 7], noise_mm: 0, diffusion: true, batch: 960, updates_per_s: 8, start_after: 1, human: {anticipates: true}}
+  plan_diffusion_every: {correction: [5, 7], noise_mm: 0, diffusion: true, execute: 1, batch: 960, updates_per_s: 8, start_after: 1, human: {anticipates: true}}
   # 아래는 그 전의 사람으로 학습한 설정
   imitation_delta: {}               # action history = 매 step의 human + residual (2026-12-27부터의 입력)
   imitation_delta_chunk: {chunk: true, average: 1}

@@ -17,14 +17,14 @@ import yaml
 
 from experience import filenames, earlier_sessions, read_experience
 from observation import motion_scale, output_size
-from policy import check_settings, choose_device, fixed_settings, live_file
+from policy import MIN_UPDATES, check_settings, choose_device, fixed_settings, live_file
 from replay import ReplayBuffer
 from steering import human_moved, steering_limits
 from training import Trainer
 
 MAX_UPDATES_PER_S = 8
 IDLE_S = 2.0                  # Without new steps for this long (HOME, waiting), do not overfit the old ones
-BATCH_SIZE = 64
+BATCH_SIZE = 960              # As in Live Imitation
 REPORT_EVERY_S = 2.0
 SAVE_EVERY_S = 30.0
 
@@ -110,6 +110,8 @@ class Learner:
             if self.buffer.min_transitions == 1:
                 return f"Collecting data · waiting for {self.buffer.rows_after + 1} consecutive steps"
             return f"Collecting data · {len(self.buffer)} / {self.buffer.min_transitions} steps"
+        if self.trainer.updates < MIN_UPDATES:
+            return f"Training · residual starts at {MIN_UPDATES} updates · now {self.trainer.updates}"
         return f"{'Training' if self.ready() else 'Paused (no new data)'} · {self.buffer.total} steps · {self.trainer.updates} updates"
 
     def report(self):

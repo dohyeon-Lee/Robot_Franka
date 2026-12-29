@@ -9,7 +9,8 @@ An actual action is the motion of one step, human and residual together (with th
 noise that was applied), in the hand frame and as a fraction of the largest residual step.
 Both histories start with the newest step: the present hand and the motion that led to it.
 
-With a history of 1, as on the robot: camera, measured hand 9, finger opening 1 and last action 7.
+state_history 1: only the present hand 9 and finger opening 1, with the action history unchanged.
+history 1: that and only the last action 7.
 """
 from collections import deque
 
@@ -28,19 +29,21 @@ def relative(position, matrix, hand, hand_matrix):
                            (turn[:, :2] - IDENTITY).ravel() / ROTATION_SCALE])
 
 
-def observation_size(history):
+def observation_size(history, state_history=None):
+    """history: steps of both histories; state_history: steps of the state alone, if different."""
+    states = state_history or history
     # The newest pose of the state history is always zero; without older ones it is left out.
-    return FEATURE_SIZE + 9 + (10 * history if history > 1 else 1) + 7 * history
+    return FEATURE_SIZE + 9 + (10 * states if states > 1 else 1) + 7 * history
 
 
 class Observer:
-    def __init__(self, world, history):
-        self.history = history
+    def __init__(self, world, history, state_history=None):
+        self.history, self.states = history, state_history or history
         self.clear(world)
 
     def clear(self, world):
         """At the start of an episode the hand has not moved: the present pose, repeated, and zero motion."""
-        self.measured, self.actions = deque(maxlen=self.history), deque(maxlen=self.history)
+        self.measured, self.actions = deque(maxlen=self.states), deque(maxlen=self.history)
         still = {"total": np.zeros(6), "closed": 1.0 if world.closed else -1.0}
         for _ in range(self.history):
             self.add(world, still)
@@ -53,6 +56,6 @@ class Observer:
     def vector(self, world):
         hand, hand_matrix = world.position, world.matrix
         states = [np.append(relative(position, matrix, hand, hand_matrix), opening)
-                  for position, matrix, opening in self.measured] if self.history > 1 else [[world.opening]]
+                  for position, matrix, opening in self.measured] if self.states > 1 else [[world.opening]]
         return np.concatenate([world.feature(), hand / 0.2, hand_matrix[:, :2].ravel(),
                                *states, *self.actions]).astype(np.float32)
