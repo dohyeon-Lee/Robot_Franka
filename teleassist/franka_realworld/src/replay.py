@@ -3,12 +3,12 @@ from functools import lru_cache
 import numpy as np
 import torch
 
-from action_chunk import AVERAGE, HORIZON
 from observation import HUMAN, POLICY
 from wrist_image import rgb_image
 
 CAPACITY = 200_000     # Steps, about 3.7 hours at 15 Hz
-ROWS_AFTER = HORIZON + AVERAGE - 1    # Rows needed for the targets of one row
+MIN_TRANSITIONS = 1000 # About 70 s of teleop before the first update
+GRIPPER_AHEAD = 3      # The gripper target is its state this many steps after the observation
 UNDO_STEPS = 30        # A human who reverts the gripper within 2 s says that the change was wrong
 
 
@@ -18,11 +18,18 @@ def read_rgb(path):
 
 
 class ReplayBuffer:
-    """Keeps the steps in order; row i is imitated from the ROWS_AFTER rows after it."""
+    """Keeps the steps in order; the target of row i comes from the `rows_after` rows after it.
 
-    def __init__(self, device, max_step, capacity=CAPACITY):
+    correction_steps: first and last step after a residual in which the human corrects it
+    present_first: learn the start of the run, where the human drives alone, as a plain demonstration
+    """
+
+    def __init__(self, device, max_step, correction_steps, present_first=False, capacity=CAPACITY):
         self.device = device
         self.max_step = max_step
+        self.first, self.last = correction_steps
+        self.rows_after = max(1 + self.last, GRIPPER_AHEAD)
+        self.demonstration = MIN_TRANSITIONS if present_first else 0    # Rows at the start with the human alone
         self.capacity = capacity
         self.images = []
         self.columns = None                           # name: tensor with `capacity` rows
@@ -46,9 +53,9 @@ class ReplayBuffer:
         self.total += len(self.choices) - before
 
     def usable_rows(self):
-        """Rows that are followed by ROWS_AFTER rows without a gap"""
+        """Rows that are followed by `rows_after` rows without a gap"""
         gaps = np.concatenate([[0], np.cumsum(np.diff(self.steps[:self.size]) != 1)])
-        return np.flatnonzero(gaps[ROWS_AFTER:] == gaps[:-ROWS_AFTER])
+        return np.flatnonzero(gaps[self.rows_after:] == gaps[:-self.rows_after])
 
     def store(self, rows):
         closed = 2 * rows["closed"][:, None] - 1
@@ -56,6 +63,8 @@ class ReplayBuffer:
         values = {
             "state": rows["state"],
             "intended": np.hstack([intended / self.max_step, closed]),
+            "residual": (rows["residual"] - rows["noise"]) / self.max_step,
+            "human": rows["human"] / self.max_step,
         }
         if self.columns is None:
             self.columns = {name: torch.zeros(self.capacity, *value.shape[1:], device=self.device)
@@ -84,23 +93,32 @@ class ReplayBuffer:
         self.steps[:self.size - count] = self.steps[count:self.size].copy()
         del self.images[:count]
         self.size -= count
+        self.demonstration = max(0, self.demonstration - count)
         self.choices = self.usable_rows()
         if self.policy_change is not None:
             self.policy_change = max(0, self.policy_change - count)
 
     def sample(self, batch_size, random):
-        indices = random.choice(self.choices, batch_size)
+        choices = self.choices
+        if self.demonstration:    # Only it, until there are as many steps with the policy; then only those
+            alone = np.searchsorted(choices, self.demonstration)
+            choices = choices[alone:] if len(choices) - alone >= MIN_TRANSITIONS else choices[:alone]
+        indices = random.choice(choices, batch_size)
         rgb = np.stack([read_rgb(self.images[i]) for i in indices])
         row = torch.as_tensor(indices, device=self.device)
         return {"wanted": self.targets(row),
                 "rgb": torch.from_numpy(rgb).to(self.device), "state": self.columns["state"][row]}
 
     def targets(self, row):
-        """For each action the mean motion of AVERAGE steps from there, and the gripper after them.
+        """The residual of the next step plus what the human did about it, and the gripper.
 
-        The next step alone is nearly the last action, which the policy sees: in the simulation it
-        learned to go on moving instead of stopping at the cup.
+        The human sees a residual only after the delay of the robot and reacts later still, so the mean
+        human motion of the `correction_steps` after it belongs to it. When the human leaves the policy
+        alone, the residual was right. The same as in sim/train/src/learn.py.
         """
-        future = row[:, None] + torch.arange(1, ROWS_AFTER + 1, device=self.device)
-        steps = self.columns["intended"][future].unfold(1, AVERAGE, 1)    # Batch, HORIZON, 7, AVERAGE
-        return torch.cat([steps[:, :, :6].mean(-1), steps[:, :, 6:, -1]], dim=-1)
+        action, intended = row + 1, self.columns["intended"]
+        later = action[:, None] + torch.arange(self.first, self.last + 1, device=self.device)
+        motion = self.columns["residual"][action] + self.columns["human"][later].mean(1)
+        alone = row < self.demonstration
+        motion = torch.where(alone[:, None], intended[action, :6], motion)
+        return torch.cat([motion, intended[row + GRIPPER_AHEAD, 6:]], dim=-1)

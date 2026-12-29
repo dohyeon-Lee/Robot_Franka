@@ -62,7 +62,7 @@ def main():
 
     runs, planned, films = {}, {}, {}
     with ProcessPoolExecutor(config["workers"], mp_context=get_context("spawn")) as pool:
-        futures = [pool.submit(evaluate, path, index, config["steps"], film, every) for path, index, film, every in jobs]
+        futures = [pool.submit(evaluate, path, index, config["steps"], config["layouts"], film, every) for path, index, film, every in jobs]
         for done, future in enumerate(as_completed(futures), 1):
             name, seed, index, every, scores, film = future.result()
             if every is None:
@@ -89,7 +89,8 @@ def main():
                  for seed, curve in sorted(runs[name].items())]
         all_runs += named
         (folder / "results.json").write_text(json.dumps(named, indent=1))
-        draw.summary(named, planned.get(name, {}), folder / "summary.md", config["steps"])
+        draw.summary(named, planned.get(name, {}), folder / "summary.md",
+                     f"{config['layouts']} x {config['steps'] / 900:.0f} min")
         draw.curves(named, folder / "while_training" / "curves.png")
         for minute, by_planner in planned.get(name, {}).items():
             draw.planners(by_planner, minute, folder / "with_vla" / f"{minute:02d}min" / "scores.png")

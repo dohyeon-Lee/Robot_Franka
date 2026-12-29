@@ -1,4 +1,4 @@
-"""Predicts at 5 Hz and publishes one residual per 15 Hz observation.
+"""Answers every observation (15 Hz) with the residual for the next step.
 
 Without a fresh wrist image nothing is published, which the assist node treats as zero.
 """
@@ -16,7 +16,6 @@ from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import Float64MultiArray
 import yaml
 
-from action_chunk import ActionChunk
 from experience import ROW, ExperienceWriter
 from kinematics import FrankaArm
 from observation import (ACTION_FIELDS, ACTION_TOPIC, OBSERVATION_TOPIC, STATE_SIZE, StateHistory, largest_step,
@@ -32,8 +31,6 @@ class PolicyNode(Node):
         super().__init__("teleassist_policy")
         self.max_step = largest_step(config)
         self.policy = policy
-        self.chunk = ActionChunk()
-        self.plan_image_time = -np.inf
         self.last_observation = -np.inf
         self.control_hz = config["control_hz"]
         self.max_interval = 1.5 / self.control_hz
@@ -59,37 +56,26 @@ class PolicyNode(Node):
         observation = unpack(msg.data)
         step = int(observation["step"][0])
         if step != self.previous_step + 1 or start - self.last_observation > self.max_interval:
-            self.chunk.reset()
             self.noise.reset()
         self.previous_step = step
         self.last_observation = start
         state = self.history.add(observation)
         image_age = start - self.image_time
         if image_age > MAX_IMAGE_AGE_S:
-            self.chunk.reset()
             self.log(start, observation, image_age_ms=None)
             return
 
-        if start - self.plan_image_time > MAX_IMAGE_AGE_S:
-            self.chunk.reset()
-
-        def predict():
-            self.plan_image_time = self.image_time
-            self.policy.reload()
-            return self.policy(rgb_image(self.jpeg), state)
-
-        output = self.chunk.next_action(step, predict)
+        self.policy.reload()
+        output = self.policy(rgb_image(self.jpeg), state)
         elapsed = time.monotonic() - start
-        if elapsed >= 1 / self.control_hz or start + elapsed - self.plan_image_time > MAX_IMAGE_AGE_S:
-            self.log(start, observation, image_age_ms=image_age * 1000, late=True,
-                     chunk_index=self.chunk.index - 1, compute_ms=elapsed * 1000)
-            self.chunk.reset()
+        if elapsed >= 1 / self.control_hz or image_age + elapsed > MAX_IMAGE_AGE_S:
+            self.log(start, observation, image_age_ms=image_age * 1000, late=True, compute_ms=elapsed * 1000)
             return
         noise = self.noise.step()
         self.action_pub.publish(Float64MultiArray(data=pack(
             ACTION_FIELDS, residual=output[:6], gripper=output[6], noise=noise)))
         self.log(start, observation, image_age_ms=image_age * 1000,
-                 chunk_index=self.chunk.index - 1, compute_ms=(time.monotonic() - start) * 1000,
+                 compute_ms=(time.monotonic() - start) * 1000,
                  updates=self.policy.updates, weights_age_ms=self.policy.weights_age_ms(), output=output.tolist(), noise=noise.tolist())
 
         # After the answer, so that writing does not delay the residual.
@@ -134,7 +120,7 @@ def main():
         node = PolicyNode(config, policy, log_file, experience)
         trained = f"{policy.updates} updates" if policy.updates else "Untrained, zero output"
         noise_mm = config["policy"]["noise_mm"]
-        notice.write_text(f"Policy 5/3 · 8-step history ({policy.device}, {compute_ms:.0f} ms) · {trained} · "
+        notice.write_text(f"Policy ({policy.device}, {compute_ms:.0f} ms) · {trained} · "
                           + (f"Noise {noise_mm:g} mm, robot moves automatically" if noise_mm else "No noise"))
         try:
             rclpy.spin(node)

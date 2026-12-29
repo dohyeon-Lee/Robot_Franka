@@ -2,7 +2,7 @@
 
 Asynchronous, after Live Imitation (arXiv 2612.16126) and the same as in sim/train/src/learn.py: while
 new steps keep coming it trains without pause and publishes after every few updates; the policy node
-takes the newest weights before every chunk. Neither waits for the other.
+takes the newest weights at every step. Neither waits for the other.
 
 Needs no ROS. Stopping it at any time is safe; the next run continues from the checkpoint.
 """
@@ -19,11 +19,10 @@ import yaml
 from experience import CHECKPOINT_FILE, FILE_NAME, earlier_sessions, read_experience
 from observation import largest_step
 from policy import ACTOR_FILE, check_settings, choose_device, fixed_settings, live_file
-from replay import ReplayBuffer
+from replay import MIN_TRANSITIONS, ReplayBuffer
 from steering import human_moved, steering_limits
 from training import Trainer
 
-MIN_TRANSITIONS = 1000        # About 70 s of teleop before the first update
 UPDATES_PER_PUBLISH = 5
 IDLE_S = 2.0                  # Without new steps for this long (HOME, waiting), do not overfit the old ones
 BATCH_SIZE = 64
@@ -44,7 +43,8 @@ class Learner:
         self.session = Path(session)
         self.folder = Path(config["learning"]["folder"])
         self.random = np.random.default_rng(seed)
-        self.buffer = ReplayBuffer(device, largest_step(config))
+        self.buffer = ReplayBuffer(device, largest_step(config), config["learning"]["correction_steps"],
+                                   config["learning"]["present_first"])
         self.trainer = Trainer(device)
         self.rows_read = 0
         self.last_step = -np.inf  # When new steps last arrived

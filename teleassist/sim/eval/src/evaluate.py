@@ -11,7 +11,7 @@ from learn import MOVING, steered           # noqa: E402
 from observation import Observer, observation_size   # noqa: E402
 from world import EPISODE_STEPS, World      # noqa: E402
 
-SEED = 1000                                 # Every evaluation sees the same cups and plates
+SEED = 1000                                 # Every evaluation sees the same layouts: seeds from here on
 
 
 def load(path, index):
@@ -23,19 +23,22 @@ def load(path, index):
     return run, saved, Driver(actor.eval(), chunk)
 
 
-def evaluate(path, index, steps, filmed, every=None):
-    """Scores of saved actor `index` of one training run, and a film of its first `filmed` steps.
+def evaluate(path, index, steps, layouts, filmed, every=None):
+    """Scores of saved actor `index` of one training run over `layouts` runs of `steps` steps, each with
+    other cups and plates, and a film of the first `filmed` steps.
 
     every: None for the scripted human with its trust at saving time, n for a VLA-like planner every n steps.
     """
     torch.set_num_threads(1)
     run, saved, driver = load(path, index)
-    world = World(SEED, saved["trust"], every)
-    observer = Observer(world, run["settings"].get("history", 8))
     steering = path_m = turn = pulls = 0.0
-    offsets, film = [], []
-    for count in range(steps):
-        if count and count % EPISODE_STEPS == 0:
+    offsets, film, trust, done = [], [], [], 0
+    for count in range(layouts * steps):
+        if count % steps == 0:
+            world = World(SEED + count // steps, saved["trust"], every, run["settings"].get("human"))
+            observer = Observer(world, run["settings"].get("history", 8))
+            driver.reset()
+        elif count % steps % EPISODE_STEPS == 0:
             world.reset()
             observer.clear(world)
             driver.reset()
@@ -50,8 +53,10 @@ def evaluate(path, index, steps, filmed, every=None):
             film.append({"hand": world.position.copy(), "matrix": world.matrix.copy(), "gello": world.gello[0].copy(),
                          "cup": world.cup.copy(), "grasp": world.grasp.copy(), "plate": world.plate.copy(),
                          "closed": world.closed, "human": acting, "done": world.done})
-    done = max(world.done, 1)
-    scores = {"step": saved["step"], "cups_per_minute": world.done * 900 / steps, "seconds_per_cup": steps / 15 / done,
+        if count % steps == steps - 1:
+            done, trust = done + world.done, [*trust, float(world.human.trust)]
+    steps, cups, done = layouts * steps, done, max(done, 1)
+    scores = {"step": saved["step"], "cups_per_minute": cups * 900 / steps, "seconds_per_cup": steps / 15 / done,
               "steering_share": steering / steps, "steering_s": steering / 15 / done, "path_cm": path_m * 100 / done, "turn_deg": np.degrees(turn) / done,
-              "pulls": pulls / done, "trust": float(world.human.trust), "offset_cm": float(np.median(offsets)) * 100}
+              "pulls": pulls / done, "trust": float(np.mean(trust)), "offset_cm": float(np.median(offsets)) * 100}
     return Path(path).parent.name, run["seed"], index, every, scores, film

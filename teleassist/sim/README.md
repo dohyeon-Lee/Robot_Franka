@@ -14,7 +14,7 @@ eval/run.sh --variant imitation_delta     # train/checkpoints/의 폴더 중 하
 
 학습은 실시간이라 20분 분량이면 실제로 20분 걸립니다(시드는 동시에 돎).
 학습은 `train/checkpoints/<설정>/`에 체크포인트를 남기고, 평가는 그곳의 모든 설정을 읽어 `eval/outputs/<설정>/`에 결과를 씁니다.
-설정 이름은 `imitation_delta`(모방만), `imitation_delta_chunk`(모방 + action chunk), `imitation_delta_chunk_1step`(거기서 입력을 1 step으로), 끝에 `_avg3`이 붙은 것(정답을 3 step 평균으로), `imitation_rl`(모방 + RL), `rl`(RL만)입니다. 다시 학습하면 그 설정의 체크포인트를 덮어씁니다.
+설정 이름은 `target_*`과 `half_*`, `none_*`, `plan_*`(원스텝 policy로 정답과 사람 종류 비교, 아래 참고), `imitation_delta`(모방만), `imitation_delta_chunk`(모방 + action chunk), `imitation_delta_chunk_1step`(거기서 입력을 1 step으로), 끝에 `_avg3`이 붙은 것(정답을 3 step 평균으로), `imitation_rl`(모방 + RL), `rl`(RL만)입니다. 다시 학습하면 그 설정의 체크포인트를 덮어씁니다.
 `cpu_refactor` Slurm 할당이 있으면 자동으로 그 안에서 실행합니다. GPU는 쓰지 않습니다.
 
 | 위치 | 내용 |
@@ -50,9 +50,55 @@ eval/run.sh --variant imitation_delta     # train/checkpoints/의 폴더 중 하
 - `history: 8`은 실기와 같습니다. `history: 1`이면(2026-12-27까지의 실기 방식) 현재 손 자세 9 + 그리퍼 열린 정도 1 + 직전 action 7만 넣습니다(vision 포함 145개).
 - 2026-12-27 전에는 action 대신 목표 손 자세(GELLO + 누적 residual)의 history를 넣었습니다(297개). `eval/outputs/imitation`, `imitation_clean`은 그때의 결과이고, 그 체크포인트는 지금 코드로 평가할 수 없습니다.
 - 출력: 손 좌표 이동 3 + 회전 3 (step당 5 mm, 2도까지) + 그리퍼 1
-- `chunk: true`면 실기와 같은 코드(`franka_realworld/src/action_chunk.py`)로 5 step을 예측하고 3 step마다(5 Hz) 재계획합니다. 겹치는 2 step은 섞습니다. **사람과 residual 적용은 그대로 매 step(15 Hz)** 입니다. 모방 정답은 다음 5 step 각각에 대해, 그 step부터 `average` step의 평균입니다. 실기는 `average: 3`입니다. `average: 1`(각 step 그대로)은 2026-12-27까지의 실기 방식인데, 직전 동작을 이어가기만 해도 맞아서 컵 앞에서 멈추지 못했습니다(`imitation_delta_chunk`, `..._1step` 결과).
-- 모방(chunk가 없을 때): 다음 3 step 실제 움직임 평균(노이즈 제외), 그리퍼는 3 step 뒤 상태. 사람이 2초 안에 되돌린 그리퍼 변경은 고쳐서 모방
+- `chunk: true`면 `train/src/action_chunk.py`로 5 step을 예측하고 3 step마다(5 Hz) 재계획합니다. 겹치는 2 step은 섞습니다. **사람과 residual 적용은 그대로 매 step(15 Hz)** 입니다. 모방 정답은 다음 5 step 각각에 대해, 그 step부터 `average` step의 평균입니다. 실기는 2026-12-29부터 원스텝입니다. `average: 1`(각 step 그대로)은 2026-12-27까지의 실기 방식인데, 직전 동작을 이어가기만 해도 맞아서 컵 앞에서 멈추지 못했습니다(`imitation_delta_chunk`, `..._1step` 결과).
+- 모방(chunk가 없고 `correction: null`일 때): 다음 3 step 실제 움직임 평균(노이즈 제외), 그리퍼는 3 step 뒤 상태. 사람이 2초 안에 되돌린 그리퍼 변경은 고쳐서 모방
+- `correction: [5, 7]`이면 이동·회전의 정답 = **그 step의 residual(노이즈 제외) + 5~7 step 뒤 사람 동작의 평균**. 사람의 수정을 그 원인이 된 residual에 돌려주는 방식입니다. 사람이 그대로 두면 residual이 곧 정답입니다. 그리퍼 정답은 그대로 3 step 뒤 상태입니다. 실기도 이 방식입니다.
+- `present_first: true`면 처음 1000 step은 그 순간의 동작을 정답으로 배우고, 새 데이터가 1000 step 모이면 그것만 씁니다. 실기에도 같은 설정이 있습니다.
 - RL (켜면 모방 위에 더함): SAC, r = −(사람이 움직였거나 트리거를 당김) − 0.5 · (사람이 residual을 되돌린 정도), γ 0.97
+
+### 모방 정답 비교 (2026-12-29, 원스텝 policy, 시드 2개, 20분)
+
+| 설정 | 정답 | 컵당 시간 | 컵당 조종 시간 | 조종 비율 |
+|---|---|---:|---:|---:|
+| 학습 전 | | 15.0초 | 12.9초 | 86% |
+| `target_total` | 실제 움직임의 다음 3 step 평균 | 120초 (못 옮김) | 119.3초 | 99% |
+| `target_human_3to5` | residual + 3~5 step 뒤 사람 | 23.3초 | 22.5초 | 96% |
+| `target_human_5` | residual + 5 step 뒤 사람 | 19.5초 | 18.1초 | 92% |
+| `target_human_5to7` | residual + 5~7 step 뒤 사람 | **10.7초** | **5.9초** | 55% |
+| `target_human_7to9` | residual + 7~9 step 뒤 사람 | **10.7초** | 6.1초 | 57% |
+
+위 표는 컵 배치 1가지, 마지막 두 policy의 평균입니다. `target_human_5to7` 외의 결과 폴더는 지웠습니다. chunk는 이 사람으로 아직 시험하지 않았습니다.
+
+### 사람 종류별 비교 (2026-12-29, 원스텝 policy, 시드 2개, 컵 배치 6가지, 학습 16~20분 policy의 평균)
+
+정답은 모두 그 step의 residual + 5~7 step 뒤 사람 동작의 평균입니다.
+오른쪽 두 칸은 20분 policy를 VLA 역할의 planner가 5 step마다 도울 때와 policy 혼자일 때의 컵당 시간입니다.
+
+| 사람 | | 설정 | 컵당 시간 (시드별) | 컵당 조종 | 조종 비율 | planner 5 step마다 | policy 혼자 |
+|---|---|---|---:|---:|---:|---:|---:|
+| residual을 정확히 뺌 | 학습 전 | | 14.7초 | 12.6초 | 86% | | |
+| | 학습 후 | `target_human_5to7` | **10.8초** (10.6, 11.0) | 5.7초 | 53% | 17초 | 73초 |
+| 반만 뺌 (학습 전은 위와 같음) | 학습 후 | `half_human` | **9.3초** (10.4, 8.2) | 8.2초 | 88% | 20초 | 66초 |
+| 전혀 안 뺌 (학습 전은 위와 같음) | 학습 후 | `none_human` | 14.0초 (11.7, 16.2) | 11.2초 | 81% | 17초 | 57초 |
+| 미리 계획 (`anticipates`) | 학습 전 | | 11.6초 | 7.5초 | 65% | | |
+| | 학습 후 | `plan_human` | 13.7초 (11.1, 16.2) | 7.2초 | 51% | 23초 | 69초 |
+
+- 5~7 step 뒤 실제 움직임 전체(`whole: true`)를 정답으로 쓰면 네 사람 모두에서 더 나빴습니다(컵당 11.9~22.7초). 결과 폴더는 지웠습니다.
+- 미리 계획하는 사람과는 아직 이득이 없습니다. 학습 2~5분에 컵당 약 30초로 나빠졌다가 회복합니다.
+- `comparison.md`의 "Before learning"은 사람 종류가 섞인 평균이라, 학습 전 값은 이 표를 봅니다.
+
+### 초반만 정시점, 비중만큼 당기기 (2026-12-29, 시드 4개, 컵 배치 6가지, 10분 학습의 8~10분 policy 평균)
+
+| 사람 | 설정 | 컵당 시간 | 컵당 조종 | 조종 비율 |
+|---|---|---:|---:|---:|
+| 기본 | 학습 전 | 14.7초 | 12.6초 | 86% |
+| | `target_10min`: 모두 5~7 | 11.3초 | 6.5초 | 57% |
+| | `target_present`: 초반만 정시점 | **11.0초** | 8.0초 | 72% |
+| | `target_blend`: residual의 비중만큼 당김 | 537초 (못 옮김) | 525.7초 | 98% |
+| 미리 계획 | 학습 전 | 11.6초 | 7.5초 | 65% |
+| | `plan_10min`: 모두 5~7 | 17.5초 | 10.5초 | 60% |
+| | `plan_present`: 초반만 정시점 | 14.1초 | 8.1초 | 57% |
+| | `plan_blend`: residual의 비중만큼 당김 | **12.2초** | 6.3초 | 51% |
 
 ## 학습 순서 (비동기, Live Imitation 방식)
 
@@ -72,12 +118,16 @@ eval/run.sh --variant imitation_delta     # train/checkpoints/의 폴더 중 하
 
 사람은 하나입니다. policy가 잘하는 만큼 손을 줄입니다.
 
+- 손 자세와 residual이 만든 움직임을 모두 **로봇에 나타난 뒤 2~5 step 늦게** 봅니다. 반응 시간은 약 1초마다 바뀝니다. residual을 한 번 주면 사람은 5~14 step 뒤에 반대로 움직이고 8 step 뒤가 가장 큽니다.
+- 2026-12-28까지의 사람은 반응이 항상 3 step이고 residual을 로봇 지연 없이 알았습니다. `imitation*` 결과는 그 사람과의 것이라 `target_*`과 직접 비교할 수 없습니다.
+
 - policy가 이미 하고 있는 움직임은 하지 않고, 모자라거나 잘못된 만큼만 조종합니다.
 - 움직임이 필요했던 최근 30초 중 policy가 이미 맞게 움직인 비율이 **신뢰**입니다.
 - 신뢰가 50% 이하면 바로 돕습니다. 50%를 넘어야 기다리기 시작하고, 100%면 2초까지 기다립니다.
 - 정해진 일정은 없습니다. policy가 나빠지면 신뢰가 떨어져 다시 바로 조종합니다.
 
-평가는 저장된 policy마다, 그 policy를 저장할 때의 신뢰를 가진 사람과 함께 노이즈 없이 2분 동안 같은 컵 위치로 합니다.
+평가는 저장된 policy마다, 그 policy를 저장할 때의 신뢰를 가진 사람과 함께 노이즈 없이 합니다. 컵 배치 6가지를 2분씩(`layouts`) 돌려 합치고, 배치는 모든 policy가 같습니다.
+배치 1가지로는 순위가 우연히 뒤집힐 만큼 흔들렸습니다(2026-12-29).
 주된 성적은 **컵 하나를 옮기는 데 사람이 조종한 시간**입니다. 이 값이 줄면서 분당 컵 수가 유지되면 성공입니다.
 
 **VLA처럼 동작하는 상위 명령으로 한 평가**(`eval/config.yaml`의 `vla_every`): 사람 대신 n step마다 한 번,

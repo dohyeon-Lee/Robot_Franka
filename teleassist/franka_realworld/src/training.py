@@ -1,6 +1,6 @@
 """Imitation from a small, slowly growing dataset of the real robot.
 
-The policy should do by itself what human and residual did together. Few large updates with
+The policy should do by itself what its residual did and what the human then corrected (replay.py). Few large updates with
 unit-norm weights, after FlashSAC (arXiv 2604.04539); LayerNorm instead of BatchNorm, because
 the actor runs on single samples while the data keeps changing.
 """

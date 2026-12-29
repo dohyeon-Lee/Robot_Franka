@@ -1,19 +1,14 @@
 """Actor, critic and one learning step: SAC plus imitation of the executed motion."""
 import copy
 import math
-from pathlib import Path
-import sys
 
 import numpy as np
 import torch
 from torch import nn
 from torch.nn import functional as F
 
+from action_chunk import HORIZON, ActionChunk
 from world import MAX_STEP
-
-# The robot code itself decides when to predict and how to blend, so both always do the same.
-sys.path.append(str(Path(__file__).resolve().parents[3] / "franka_realworld" / "src"))
-from action_chunk import HORIZON, ActionChunk     # noqa: E402
 
 GAMMA = 0.97
 BINS = 101

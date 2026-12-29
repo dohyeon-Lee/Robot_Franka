@@ -28,7 +28,9 @@ def one_run(name, settings, steps, save_every, seed):
 def main():
     parser = argparse.ArgumentParser(description="Train in the simulation (settings: train/config.yaml)")
     parser.add_argument("--variant", nargs="+", help="train only these variants (default: all in config.yaml)")
+    parser.add_argument("--seed", nargs="+", type=int, help="train only these seeds and keep the others")
     args = parser.parse_args()
+    seeds = args.seed
     config = yaml.safe_load((TRAIN / "config.yaml").read_text())
     names = args.variant or list(config["variants"])
     unknown = set(names) - set(config["variants"])
@@ -38,9 +40,10 @@ def main():
     for name in names:
         (CHECKPOINTS / name).mkdir(parents=True, exist_ok=True)
         for old in (CHECKPOINTS / name).glob("seed*.pt"):   # A new training replaces the old one
-            old.unlink()
+            if seeds is None or int(old.stem[4:]) in seeds:
+                old.unlink()
     jobs = [(name, {**config["base"], **config["variants"][name]}, config["steps"], config["save_every"], seed)
-            for name in names for seed in config["seeds"]]
+            for name in names for seed in seeds or config["seeds"]]
     with ProcessPoolExecutor(config["workers"], mp_context=get_context("spawn")) as pool:
         for future in as_completed([pool.submit(one_run, *job) for job in jobs]):
             print(f"saved: {future.result()}", flush=True)

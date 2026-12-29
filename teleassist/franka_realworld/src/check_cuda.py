@@ -4,12 +4,11 @@ from pathlib import Path
 
 import torch
 
-from action_chunk import ACTION_SIZE, HORIZON
 from experience import CHECKPOINT_FILE
 from learner import BATCH_SIZE
 from training import Trainer
 from launch import ROOT, load_config
-from policy import STATE_SIZE, Policy, check_settings, choose_device
+from policy import ACTION_SIZE, STATE_SIZE, Policy, check_settings, choose_device
 from policy_node import measure_compute_ms
 from wrist_image import HEIGHT, WIDTH
 
@@ -37,7 +36,7 @@ def main():
             raise ValueError("Policy and learner checkpoints do not match")
     batch = {"rgb": torch.randint(256, (BATCH_SIZE, HEIGHT, WIDTH, 3), dtype=torch.uint8, device=device),
              "state": torch.randn(BATCH_SIZE, STATE_SIZE, device=device),
-             "wanted": torch.randn(BATCH_SIZE, HORIZON, ACTION_SIZE, device=device)}
+             "wanted": torch.randn(BATCH_SIZE, ACTION_SIZE, device=device)}
     metrics = trainer.update(batch)
     if not torch.isfinite(metrics["imitation_loss"]):
         raise RuntimeError("CUDA 학습 검사에서 유효하지 않은 손실이 발생했습니다.")

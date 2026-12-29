@@ -6,13 +6,13 @@ import numpy as np
 import torch
 from torch import nn
 
-from action_chunk import ACTION_SIZE, AVERAGE, HORIZON, STRIDE
 from experience import ACTOR_FILE
 from wrist_image import WIDTH, HEIGHT
 from observation import STATE_SIZE, largest_step
 from residual import limit_norm
 from vision import ImageEncoder
 
+ACTION_SIZE = 7               # Translation 3, rotation 3, gripper
 NOISE_HOLD_STEPS = (3, 8)     # Friction hides noise that changes direction at every step
 NOISE_DEG_PER_MM = 0.4
 FEATURE_SIZE = 512
@@ -31,13 +31,13 @@ class Actor(nn.Module):
             nn.Linear(FEATURE_SIZE + STATE_SIZE, hidden), nn.LayerNorm(hidden), nn.ReLU(),
             nn.Linear(hidden, hidden), nn.LayerNorm(hidden), nn.ReLU(),
         )
-        self.output = nn.Linear(hidden, HORIZON * ACTION_SIZE)
+        self.output = nn.Linear(hidden, ACTION_SIZE)
         nn.init.zeros_(self.output.weight)
         nn.init.zeros_(self.output.bias)
 
     def raw(self, feature, state):
         """The output before tanh"""
-        return self.output(self.layers(torch.cat([feature, state], dim=-1))).unflatten(-1, (HORIZON, ACTION_SIZE))
+        return self.output(self.layers(torch.cat([feature, state], dim=-1)))
 
     def forward(self, feature, state):
         return torch.tanh(self.raw(feature, state))
@@ -87,7 +87,7 @@ class Policy:
 
     @torch.inference_mode()
     def __call__(self, rgb, state):
-        """Five future residuals in physical units, each with its gripper intent."""
+        """The residual of the next step in physical units, and the gripper intent."""
         feature = self.encoder(torch.from_numpy(rgb).to(self.device)[None])
         action = self.actor(feature, torch.from_numpy(state).to(self.device)[None])
         output = action[0].cpu().numpy().astype(float) * self.scale
@@ -117,15 +117,16 @@ class Policy:
 
 
 def fixed_settings(config):
-    """What the actor's input and output mean; stays the same during one learning run."""
-    return {"horizon": HORIZON, "stride": STRIDE, "average": AVERAGE,
+    """What the actor's input and output mean and what it imitates; stays the same during one learning run."""
+    learning = config["learning"]
+    return {"correction_steps": list(learning["correction_steps"]), "present_first": learning["present_first"],
             "vision": f"resnet18_rgb_{WIDTH}x{HEIGHT}_v1", "state_size": STATE_SIZE,
             **{name: config["residual"][name] for name in ("max_step_mm", "max_step_deg")}}
 
 
 def check_settings(saved, config):
     if saved.get("settings") != fixed_settings(config):
-        raise ValueError(f"저장된 학습은 지금과 policy 입력이나 residual 한도가 다릅니다: {saved.get('settings', '이전 형식')}. "
+        raise ValueError(f"저장된 학습은 지금과 정답 방식, policy 입력 또는 residual 한도가 다릅니다: {saved.get('settings', '이전 형식')}. "
                          "config.yaml을 되돌리거나 learning.name을 새로 정하세요.")
 
 

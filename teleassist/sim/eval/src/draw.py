@@ -52,7 +52,7 @@ def after(curve):
     return curve[-2:]
 
 
-def summary(runs, planned, path, evaluation_steps):
+def summary(runs, planned, path, length):
     """One variant: before and after learning, the mean of the seeds and every seed."""
     minutes = runs[0]["curve"][-1]["step"] / 900
     rows = [("Before learning", [run["curve"][0] for run in runs]),
@@ -60,11 +60,11 @@ def summary(runs, planned, path, evaluation_steps):
     rows += [(f"seed {run['seed']}", after(run["curve"])) for run in runs]
     lines = [f"# {runs[0]['name']}", "",
              f"{len(runs)} seeds, each learning for {minutes:.0f} min. Every saved policy drives for "
-             f"{evaluation_steps / 900:.0f} min without noise; \"after\" is the mean of the last two.", "",
+             f"{length} without noise, each time with other cups; \"after\" is the mean of the last two.", "",
              *score_table(rows), "", *[f"- {line}" for line in EXPLAINED]]
     if planned:
         for minute in sorted(planned):
-            lines += ["", *planner_table(planned[minute], minute)]
+            lines += ["", *planner_table(planned[minute], minute, length)]
     path.write_text("\n".join(lines) + "\n")
 
 
@@ -76,11 +76,11 @@ def planner_label(every):
     return f"every {every} steps ({15 / every:.0f} Hz)" if every else "never (residual alone)"
 
 
-def planner_table(planned, minute):
+def planner_table(planned, minute, length):
     """planned: {every: [scores after `minute` min of learning]}."""
     lines = [f"## With a VLA-like planner instead of the human, after {minute} min of learning", "",
              "Every n steps the planner gives the right motion and gripper for that moment, without looking at the "
-             "residual; in between it gives nothing. Same cups, 2 min each.", "",
+             f"residual; in between it gives nothing. The same {length} for every row.", "",
              "| Planner | Time per cup (lower is better) | Gripper fixes per cup | Offset |",
              "|---|---:|---:|---:|"]
     for every in planner_order(planned):

@@ -6,7 +6,6 @@ import unittest
 import numpy as np
 import yaml
 
-from action_chunk import HORIZON
 from experience import FILE_NAME, ROW, ExperienceWriter, earlier_sessions, read_experience
 from observation import HUMAN, POLICY
 from steering import human_moved, steering_limits
@@ -30,7 +29,7 @@ def steps(count, seed=None):
 
 
 def config(folder, name="a"):
-    return {"mode": "learn", "learning": {"name": name, "folder": str(folder)},
+    return {"mode": "learn", "learning": {"name": name, "folder": str(folder), "correction_steps": [5, 7], "present_first": False},
             "steering": {"moving_mm": 1.5, "moving_deg": 0.5},
             "residual": {"max_step_mm": 5.0, "max_step_deg": 2.0}}
 
@@ -70,48 +69,81 @@ class ExperienceTests(unittest.TestCase):
 @unittest.skipUnless(HAS_TORCH, "torch, torchvision or cv2 is not installed here")
 class ReplayTests(unittest.TestCase):
     def test_a_row_is_used_once_its_next_steps_are_known_and_never_across_a_gap(self):
-        from replay import ROWS_AFTER, ReplayBuffer
+        from replay import ReplayBuffer
         rows = np.concatenate([steps(30, seed=1), steps(40, seed=2)])
         for portion in (1, 3, 70):
-            buffer = ReplayBuffer("cpu", MAX_STEP, capacity=100)
+            buffer = ReplayBuffer("cpu", MAX_STEP, (5, 7), capacity=100)
             for start in range(0, len(rows), portion):
                 buffer.add(rows[start:start + portion], Path("."), start)
-            np.testing.assert_array_equal(buffer.choices, [*range(30 - ROWS_AFTER), *range(30, 70 - ROWS_AFTER)])
-            self.assertEqual(buffer.total, 70 - 2 * ROWS_AFTER)
+            np.testing.assert_array_equal(buffer.choices, [*range(30 - 8), *range(30, 70 - 8)])
+            self.assertEqual(buffer.total, 70 - 2 * 8)
 
     def test_full_buffer_drops_the_oldest_steps_and_keeps_rows_aligned(self):
-        from replay import ROWS_AFTER, ReplayBuffer
+        from replay import ReplayBuffer
         rows = steps(500, seed=3)
-        buffer = ReplayBuffer("cpu", MAX_STEP, capacity=100)
+        buffer = ReplayBuffer("cpu", MAX_STEP, (5, 7), capacity=100)
         for row in rows:
             buffer.add(row[None], Path("."), int(row["step"]))
         self.assertLessEqual(buffer.size, 100)
-        self.assertEqual(buffer.total, 500 - ROWS_AFTER)
+        self.assertEqual(buffer.total, 500 - 8)
         self.check_targets(buffer, rows, oldest=390)
 
-    def test_imitation_target_is_the_mean_motion_of_three_steps_without_noise(self):
+    def test_target_is_the_residual_plus_the_later_correction_by_the_human(self):
         from replay import ReplayBuffer
         rows = steps(60, seed=4)
-        buffer = ReplayBuffer("cpu", MAX_STEP)
-        buffer.add(rows, Path("."))
-        self.check_targets(buffer, rows)
+        for correction in ((5, 7), (0, 0), (2, 9)):
+            buffer = ReplayBuffer("cpu", MAX_STEP, correction)
+            buffer.add(rows, Path("."))
+            self.check_targets(buffer, rows, correction=correction)
 
-    def check_targets(self, buffer, rows, oldest=0):
+    def batch(self, buffer):
         from unittest.mock import patch
-        def image_id(path):
-            return np.array([int(path.stem)])
-        with patch("replay.read_rgb", side_effect=image_id):
+        with patch("replay.read_rgb", side_effect=lambda path: np.array([int(path.stem)])):
             batch = buffer.sample(64, np.random.default_rng(0))
         original = batch["state"][:, 0].numpy().astype(int)    # Column 0 holds the row number
-        self.assertGreaterEqual(original.min(), oldest)
         np.testing.assert_array_equal(batch["rgb"][:, 0], original)
-        intended = (rows["total"] - rows["noise"]) / MAX_STEP
-        self.assertEqual(batch["wanted"].shape, (64, 5, 7))
-        for k in range(HORIZON):
-            first = original + k + 1
-            mean = (intended[first] + intended[first + 1] + intended[first + 2]) / 3
-            np.testing.assert_allclose(batch["wanted"][:, k, :6], mean, atol=1e-5)
-            np.testing.assert_allclose(batch["wanted"][:, k, 6], 2 * rows["closed"][first + 2] - 1)
+        self.assertEqual(batch["wanted"].shape, (64, 7))
+        return original, batch["wanted"].numpy()
+
+    def check_targets(self, buffer, rows, oldest=0, correction=(5, 7)):
+        original, wanted = self.batch(buffer)
+        self.assertGreaterEqual(original.min(), oldest)
+        for i, target in zip(original, wanted):
+            human = rows["human"][i + 1 + correction[0]:i + 2 + correction[1]].mean(0)
+            residual = rows["residual"][i + 1] - rows["noise"][i + 1]
+            np.testing.assert_allclose(target[:6], (residual + human) / MAX_STEP, atol=1e-5)
+            self.assertEqual(target[6], 2 * rows["closed"][i + 3] - 1)
+
+    def test_a_silent_human_leaves_the_residual_as_its_own_target(self):
+        from replay import ReplayBuffer
+        rows = steps(60, seed=5)
+        rows["human"] = 0
+        buffer = ReplayBuffer("cpu", MAX_STEP, (5, 7))
+        buffer.add(rows, Path("."))
+        original, wanted = self.batch(buffer)
+        own = (rows["residual"] - rows["noise"])[original + 1] / MAX_STEP
+        np.testing.assert_allclose(wanted[:, :6], own, atol=1e-5)
+
+    def test_present_first_learns_the_demonstration_and_then_only_steps_with_the_policy(self):
+        from unittest.mock import patch
+        from replay import ReplayBuffer
+        rows = steps(300, seed=6)
+        with patch("replay.MIN_TRANSITIONS", 100):
+            buffer = ReplayBuffer("cpu", MAX_STEP, (5, 7), present_first=True, capacity=320)
+            buffer.add(rows[:180], Path("."))                 # 72 usable rows with the policy: too few
+            original, wanted = self.batch(buffer)
+            self.assertLess(original.max(), 100)
+            present = (rows["total"] - rows["noise"])[original + 1] / MAX_STEP
+            np.testing.assert_allclose(wanted[:, :6], present, atol=1e-5)
+            np.testing.assert_array_equal(wanted[:, 6], 2 * rows["closed"][original + 3] - 1)
+
+            buffer.add(rows[180:], Path("."), 180)
+            self.assertGreaterEqual(self.batch(buffer)[0].min(), 100)
+            self.check_targets(buffer, rows, oldest=100)
+
+            buffer.drop_oldest(80)                            # The other 20 rows are still a demonstration
+            self.assertEqual(buffer.demonstration, 20)
+            self.check_targets(buffer, rows, oldest=100)
 
     def test_a_gripper_change_the_human_reverts_at_once_is_not_imitated(self):
         from replay import UNDO_STEPS, ReplayBuffer
@@ -121,7 +153,7 @@ class ReplayTests(unittest.TestCase):
         late = 50 + UNDO_STEPS + 1
         rows["closed"][50:late] = 1                               # The human let go only much later
         rows["changed_by"][[50, late]] = [POLICY, HUMAN]
-        buffer = ReplayBuffer("cpu", MAX_STEP)
+        buffer = ReplayBuffer("cpu", MAX_STEP, (5, 7))
         for start in range(0, 200, 7):
             buffer.add(rows[start:start + 7], Path("."), start)
         gripper = buffer.columns["intended"][:200, 6].numpy()
@@ -135,7 +167,7 @@ class LearnerTests(unittest.TestCase):
         import torch
         from training import Trainer
         trainer = Trainer("cpu")
-        wanted = torch.tensor([[0.5, 0, 0, 0, 0, -0.3, 1.0]]).expand(64, HORIZON, -1)
+        wanted = torch.tensor([[0.5, 0, 0, 0, 0, -0.3, 1.0]]).expand(64, -1)
         trainer.encoder = torch.nn.Identity()  # Isolate the actor convergence test.
         batch = {"rgb": torch.randn(64, 512), "state": torch.randn(64, trainer.actor.layers[0].in_features - 512),
                  "wanted": wanted}

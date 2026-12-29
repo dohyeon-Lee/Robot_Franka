@@ -11,14 +11,17 @@ residual:                 # 누적 거리에는 한도가 없음
     z: [0.05, 0.50]       # 아래쪽 값은 손가락 끝이 테이블에 닿지 않게 설정
 
 policy:                   # ./run.sh policy, learn 에서 사용
-  noise_mm: 2.0           # 탐색 노이즈로 흔드는 거리(축마다 표준편차). 회전은 1 mm마다 0.4도. 0이면 끔
+  noise_mm: 0             # 탐색 노이즈로 흔드는 거리(축마다 표준편차). 회전은 1 mm마다 0.4도. 0이면 끔
 
 steering:                 # 사람이 한 step에 이보다 크게 움직이면 "조종 중"으로 셈 (리포트용, 학습에는 영향 없음)
   moving_mm: 1.5
   moving_deg: 0.5
 
 learning:
-  name: cup_rgb_chunk5x3_state145_avg3   # 같은 이름이면 이어서 학습, 새 이름이면 처음부터
+  name: cup_human5to7     # 같은 이름이면 이어서 학습, 새 이름이면 처음부터
+  # 정답 = 그 step의 residual + 사람이 그것을 보고 고친 동작. 아래 둘은 한 학습 안에서 고정이라 바꾸면 이름도 바꿈
+  correction_steps: [5, 7]   # residual을 적용한 뒤 몇~몇 step의 사람 동작을 고친 것으로 볼지. ./run.sh delay로 측정
+  present_first: false       # true면 처음 1000 step은 그 순간의 동작을 배우고, 새 데이터가 1000 step 모이면 그것만 씀
   folder: outputs
 
 session_root: ../../datasets/teleassist   # 실행할 때마다 날짜 폴더 생성

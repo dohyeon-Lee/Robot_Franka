@@ -87,7 +87,7 @@ class ZeroPolicy:
     def __call__(self, rgb, state):
         assert rgb.shape == (180, 320, 3)
         assert state.shape == (145,) and state[18] == 1.0
-        return np.zeros((5, 7))
+        return np.zeros(7)
     def reload(self):
         pass
     def weights_age_ms(self):
@@ -137,7 +137,6 @@ assert (send(0.5, False, True)[-1] == human).all()
 steps = [record for record in map(json.loads, assist_log.getvalue().splitlines()) if record['kind'] == 'step']
 answered = [step for step in steps if step['residual_received']]
 outputs = [record for record in map(json.loads, policy_log.getvalue().splitlines()) if 'compute_ms' in record]
-assert set(r['chunk_index'] for r in outputs) == {{0, 1, 2}}
 assert len(outputs) > 10 and len(answered) >= 0.7 * len(outputs), (len(answered), len(outputs))
 assert max(np.linalg.norm(step['offset']) for step in steps) < 0.03    # Noise stays near zero
 # Every residual that was used is a recent answer of the policy, unchanged.

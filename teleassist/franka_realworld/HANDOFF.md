@@ -17,7 +17,7 @@
 사람 (가끔)  ── 움직임 ──┐
                         + ──> 실제 움직임 ──> 로봇
 residual policy (항상) ──┘        │
-        ^                         └─ 다음 5 step 각각에서 3 step 평균 목표 자세 변화(노이즈 제외) = 모방 정답
+        ^                         └─ 그 step의 residual + 5~7 step 뒤 사람의 수정 = 모방 정답
         └─ 손목 영상, 최근 8 step의 측정 상태와 실제 동작
 ```
 
@@ -25,24 +25,25 @@ residual policy (항상) ──┘        │
 - 학습은 **모방만** 합니다. 로봇 코드에는 RL이 없습니다. RL 비교는 `../sim/`에서만 합니다.
 - 성공 라벨, 사람이 조종한 구간의 구분은 쓰지 않습니다. 모든 step을 똑같이 학습합니다. 사용자가 정한 방향입니다.
 
-## 2. 현재 구조 (2026-12-28, 실기 미확인)
+## 2. 현재 구조 (2026-12-29, 실기 미확인)
 
 | 항목 | 내용 |
 |---|---|
 | policy 입력 | 손목 영상 특징 512 + 현재 측정 손 자세 9 + 최근 8 step × (상대 자세 9 + 그리퍼 열림 1 + 목표 변화 6 + 그리퍼 명령 1) = 657개 |
-| policy 출력 | 다음 5 step 각각의 이동·회전·그리퍼. 3 step마다 다시 예측하고 겹치는 2 step은 섞음 |
-| 모방 정답 | 5 step 각각에서 그 step부터 3 step 평균 동작(노이즈 제외), 그리퍼는 마지막 step |
-| 학습 | learner가 쉬지 않고 학습, 5번마다 배포. policy는 새 예측 전에 가중치 갱신 (Live Imitation, arXiv 2612.16126 방식) |
+| policy 출력 | 다음 step 하나의 이동·회전·그리퍼. 매 step(15 Hz) 예측 |
+| 모방 정답 | 그 step의 residual(노이즈 제외) + `correction_steps`(5~7) step 뒤 사람 동작의 평균. 그리퍼는 3 step 뒤 상태. `present_first: true`면 처음 1000 step만 그 순간의 동작 |
+| 탐색 노이즈 | 끔 (`noise_mm: 0`) |
+| 학습 | learner가 쉬지 않고 학습, 5번마다 배포. policy는 매 step 가중치 갱신 (Live Imitation, arXiv 2612.16126 방식) |
 | 학습 중 가중치 전달 | 메모리 `/dev/shm/teleassist_<세션>.pt`. `franka_realworld/outputs/<learning.name>/`에 30초마다와 종료 때 저장 |
-| 학습 데이터 파일 | `experience_rgb_chunk5x3_state145.f32` |
-| `learning.name` | `cup_rgb_chunk5x3_state145_avg3`. 처음부터 새로 학습 |
+| 학습 데이터 파일 | `experience_rgb_state145.f32` |
+| `learning.name` | `cup_human5to7`. 처음부터 새로 학습 |
 
 - 새 step이 2초 넘게 없으면(HOME 이동, 대기) 학습을 쉽니다. 같은 데이터만 반복해 과적합하지 않게 하기 위해서입니다.
 - 회전 출력, policy 그리퍼, 방아쇠 토글, 작업 공간 제한은 리포트와 함께 실기에서 확인합니다.
 
 ### 서버에서 확인한 것과 못 한 것
 
-- 확인: ROS가 필요 없는 테스트 전부 통과. 입력 145개와 모방 정답이 sim의 계산과 같음.
+- 확인: ROS가 필요 없는 테스트 전부 통과. `policy_node`와 `delay`는 가짜 ROS로만 실행. 입력 145개와 모방 정답이 sim의 계산과 같음.
 - 못 함: ROS가 필요한 테스트 4개(건너뜀), 로봇, 카메라, GPU에서의 속도.
 
 ## 3. 지금 할 일
@@ -56,7 +57,7 @@ residual policy (항상) ──┘        │
    - `policy`와 `learn`은 HOME 이동 전에 CUDA 검사를 통과해야 합니다. `source activate.sh`만 하면 기존 로봇 제어 환경이므로 결과가 다를 수 있습니다.
 3. **`./run.sh`** (NUC에서 `~/dohyeon/start_server.sh`를 먼저 켬): policy 없이 조종감이 전과 같은지, 방아쇠를 끝까지 당길 때마다 그리퍼가 한 번씩 바뀌는지.
 4. **`./run.sh probe`**: 손 기준 세 축 이동이 맞는 방향인지. 리포트의 `residual 반응`.
-5. **`./run.sh policy`** (`noise_mm: 2`, 로봇이 스스로 조금 흔들림): 조종할 만한지, `residual 막힘`으로 작업 공간이 적절한지.
+5. **`./run.sh delay`**: 약 2분. 방법은 README의 "timedelay 측정". 리포트의 추천값을 `learning.correction_steps`에 적고, 5~7과 다르면 `learning.name`도 바꿉니다.
 6. **`./run.sh learn`**: HOME 전에 Continue Learning(목록에서 선택) 또는 Retrain from Scratch(첫 학습 또는 새 실험)를 선택합니다. 이어서 학습하면 바로 policy가 개입할 수 있습니다. 같은 작업을 10분 이상. 새 학습은 약 70초(1000 step) 뒤 학습이 시작되면 로봇이 policy의 판단으로도 움직이고 그리퍼를 여닫습니다.
 7. 리포트(`reports/<세션>.txt`)를 보고, 사용자에게 확인받아 커밋·push합니다.
 
@@ -66,7 +67,7 @@ residual policy (항상) ──┘        │
 
 | 항목 | 정상 / 볼 점 |
 |---|---|
-| policy 계산 | 99%가 33 ms 이하. **이번에 가장 주의할 항목**: learner가 쉬지 않고 같은 GPU를 씀 |
+| policy 계산 | 99%가 33 ms 이하. **이번에 가장 주의할 항목**: 예측이 매 step으로 늘었고 learner가 쉬지 않고 같은 GPU를 씀 |
 | policy 누락 | 5% 이하, 영상 끊김 거의 0 |
 | policy 영상 지연 | 100 ms 이하 |
 | 가중치 나이 | 5회 업데이트마다 배포하므로 학습 속도에 따라 수백 ms가 될 수 있습니다. 수 초면 learner가 밀리거나 멈춘 것 |
@@ -92,7 +93,7 @@ policy 계산이 33 ms를 넘으면 `learner.py`에서 배포할 때마다 잠�
 ```text
 GELLO 장비 ── /gello/joint_command ──> assist_node ── /teleassist/joint_command ──> Franka 노드 ── RPC ──> NUC
                                           ^                                           (기존 코드)
-                          /teleassist/residual (policy_node 또는 probe)
+                          /teleassist/residual (policy_node, probe 또는 delay)
 
 record 버튼 ──> teleop_flow ── 추종 ON/OFF 토픽 ──> Franka 노드
                            └─ HOME 요청 ── RPC ──> NUC
@@ -123,12 +124,12 @@ record 버튼 ──> teleop_flow ── 추종 ON/OFF 토픽 ──> Franka 노
 
 - 사람과 함께 쓸 때 컵 하나에 걸리는 전체 시간은 거의 그대로(약 12초)이고, 사람이 조종하는 시간이 줄어듭니다.
 - 학습 직후 몇 분은 오히려 나빠집니다. 실기에서도 `learn`을 켜고 2~7분은 조종이 힘들 수 있습니다.
-- 노이즈 0은 최종 성능이 비슷하고 초반이 더 나빴습니다. 그래서 **2 mm를 유지**하기로 했습니다. 배운 policy만 평가할 때는 `noise_mm: 0`으로 둡니다.
+- 노이즈 0은 최종 성능이 비슷하고 초반이 더 나빴습니다. 2026-12-29에 우선 끄고 해 보기로 했습니다.
 - sim의 카메라는 물체 위치가 그대로 섞인 가짜 특징입니다. 실기는 ResNet 특징에서 위치를 읽어야 해서 더 어렵고, 데이터가 더 필요할 수 있습니다.
 
 ## 7. 그다음 단계와 정한 것
 
-- 왼쪽 손목 RGB 320×180을 사용합니다. ImageNet ResNet-18 전체를 학습하며 BatchNorm 통계는 고정합니다. 배치 64, Adam 학습률은 인코더 3e-5, actor 3e-4입니다. `actor_rgb_chunk5x3_state145.pt`와 `learner_rgb_chunk5x3_state145.pt`를 저장합니다. 8 step 이력을 넣은 145차원 모델은 실기 미확인입니다.
+- 왼쪽 손목 RGB 320×180을 사용합니다. ImageNet ResNet-18 전체를 학습하며 BatchNorm 통계는 고정합니다. 배치 64, Adam 학습률은 인코더 3e-5, actor 3e-4입니다. `actor_rgb_state145.pt`와 `learner_rgb_state145.pt`를 저장합니다. 8 step 이력을 넣은 145차원 모델은 실기 미확인입니다.
 - [논의 중, 미정] 실제 물리와 손목 영상이 있는 시뮬레이터 실험. 실기 전 확인용으로는 robosuite(Panda, 손목 카메라), 작업을 늘리는 용도로는 OCBench를 후보로 이야기했습니다.
 - 추종 중에 누적 residual을 자동으로 줄이지 않습니다. 어긋남이 커지면 record로 끝내고 HOME에서 다시 시작합니다. 이렇게 끊은 것은 실패가 아니라 중간에 잘린 것으로 봅니다.
 - 누적 거리에는 한도가 없고 작업 공간(`residual.workspace_m`)으로 제한합니다. 기본값은 이전 기록의 패드 중심 범위에 맞췄습니다.

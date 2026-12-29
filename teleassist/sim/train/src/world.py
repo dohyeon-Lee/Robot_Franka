@@ -13,7 +13,8 @@ BOX = np.array([[-0.35, -0.35, 0.01], [0.35, 0.35, 0.35]])
 HOME = np.array([0.0, 0.0, 0.2])
 GRASP_HEIGHT, PLACE_HEIGHT, CARRY_HEIGHT = 0.03, 0.05, 0.12
 GRASP_ERROR = (0.012, np.radians(12))
-ROBOT_DELAY, REACTION = 2, 3
+ROBOT_DELAY = 2
+REACTION = (2, 5)              # Steps; the human's reaction time wanders between these
 EPISODE_STEPS = 600           # Then record is pressed and everything restarts at HOME
 FEATURE_SIZE = 128
 
@@ -42,6 +43,13 @@ def limit(vector, size):
 class Human:
     """Steers only what the residual does not do already, and waits longer the better it does.
 
+    Everything about the motion is seen late: where the hand was a reaction time ago, and how much
+    of its motion came from the residual then, after the delay of the robot.
+
+    subtracts (0 to 1): the share of the residual's motion that the human takes off the own motion.
+    anticipates: the human knows the own motion at once and adds what is not visible yet to the hand
+    that is seen, so a planned motion slows down in time. Only the residual still comes as a surprise.
+
     trust (0 to 1): of the recent half minute in which something had to be done, how often the
     residual was already doing it. Below one half the human helps at once; above it the human
     starts to wait. There is no schedule, and trust falls again when the policy gets worse.
@@ -50,21 +58,34 @@ class Human:
     LONGEST_WAIT = 30             # Steps (2 s) of visible error before a trusting human helps
     TRUST_STEPS = 450
 
-    def __init__(self, random, trust=0.0):
+    def __init__(self, random, trust=0.0, subtracts=1.0, anticipates=False):
         self.random, self.trust = random, trust
+        self.subtracts, self.anticipates = subtracts, anticipates
         self.reset()
 
     def reset(self):
         self.wrong = np.zeros(3)  # Steps of visible error: position, rotation, gripper
         self.rest = 0
+        self.reaction = self.next_reaction = self.random.integers(REACTION[0], REACTION[1] + 1)
+
+    def react(self):
+        """The present reaction time (steps). About once a second it drifts to another one."""
+        if self.random.random() < 1 / 15:
+            self.next_reaction = self.random.integers(REACTION[0], REACTION[1] + 1)
+        self.reaction += np.sign(self.next_reaction - self.reaction)
+        return self.reaction
 
     def act(self, world):
         """Base-frame motion (6) and whether the trigger is pulled."""
         patience = 1 + max(0, 2 * self.trust - 1) * (self.LONGEST_WAIT - 1)
-        position, matrix = world.seen[0]
-        goal_position, goal_matrix = world.goal(position)
-        error = np.concatenate([goal_position - position, rotation_vector(goal_matrix @ matrix.T)])
-        done_by_residual = np.mean(world.residual_motion, axis=0)
+        position, matrix, done_by_residual, shown, shown_matrix = world.seen[-1 - self.react()]
+        done_by_residual = self.subtracts * done_by_residual
+        hand, hand_matrix = position, matrix
+        if self.anticipates:
+            hand = position + world.gello[0] - shown
+            hand_matrix = world.gello[1] @ shown_matrix.T @ matrix
+        goal_position, goal_matrix = world.goal(hand)
+        error = np.concatenate([goal_position - hand, rotation_vector(goal_matrix @ hand_matrix.T)])
         motion, needed = np.zeros(6), False
         for index, (speed, smallest) in enumerate(((0.006, 0.002), (np.radians(2.5), np.radians(0.7)))):
             part = slice(3 * index, 3 * index + 3)
@@ -111,10 +132,11 @@ class Planner:
 
 
 class World:
-    def __init__(self, seed=0, trust=0.0, every=None):
-        """every: None for the scripted human, or n for a Planner every n steps (0: no planner)."""
+    def __init__(self, seed=0, trust=0.0, every=None, human=None):
+        """human: how the scripted human differs from the usual one, see Human.
+        every: None for the scripted human, or n for a Planner every n steps (0: no planner)."""
         self.random = np.random.default_rng(seed)
-        self.human = Human(self.random, trust) if every is None else Planner(every)
+        self.human = Human(self.random, trust, **(human or {})) if every is None else Planner(every)
         self.projection = np.random.default_rng(123).normal(size=(FEATURE_SIZE, 11)) * 0.7    # The "camera"
         self.done = 0
         self.reset()
@@ -156,8 +178,12 @@ class World:
         self.offset, self.offset_rotation = np.zeros(3), np.eye(3)
         self.position, self.matrix = HOME.copy(), np.eye(3)
         self.pending = deque([(HOME, np.eye(3))] * (ROBOT_DELAY + 1), maxlen=ROBOT_DELAY + 1)
-        self.seen = deque([(HOME, np.eye(3))] * (REACTION + 1), maxlen=REACTION + 1)
-        self.residual_motion = deque([np.zeros(6)] * (REACTION + 4), maxlen=REACTION + 4)
+        self.pending_residual = deque([np.zeros(6)] * (ROBOT_DELAY + 1), maxlen=ROBOT_DELAY + 1)
+        self.residual_motion = np.zeros(6)    # Part of the hand's motion that the residual makes
+        # The part of the human's own motion that the robot has already made
+        self.pending_gello = deque([(HOME, np.eye(3))] * (ROBOT_DELAY + 1), maxlen=ROBOT_DELAY + 1)
+        self.shown = (HOME.copy(), np.eye(3))
+        self.seen = deque([(HOME, np.eye(3), np.zeros(6), *self.shown)] * (REACTION[1] + 1), maxlen=REACTION[1] + 1)
         self.opening, self.closed, self.human_gripper = 1.0, False, False
         self.count = 0
         self.human.reset()
@@ -189,8 +215,13 @@ class World:
         late_position, late_matrix = self.pending[0]
         self.position = self.position + 0.5 * (late_position - self.position)
         self.matrix = rotation(0.5 * rotation_vector(late_matrix @ self.matrix.T)) @ self.matrix
+        self.residual_motion = self.residual_motion + 0.5 * (self.pending_residual[0] - self.residual_motion)
+        self.pending_gello.append(tuple(self.gello))
+        (late_position, late_matrix), (shown, shown_matrix) = self.pending_gello[0], self.shown
+        self.shown = (shown + 0.5 * (late_position - shown),
+                      rotation(0.5 * rotation_vector(late_matrix @ shown_matrix.T)) @ shown_matrix)
         self.move_objects()
-        self.seen.append((self.position, self.matrix))
+        self.seen.append((self.position, self.matrix, self.residual_motion, *self.shown))
         self.count += 1
         return {
             "human": np.concatenate([before_matrix.T @ motion[:3], before_matrix.T @ motion[3:]]),
@@ -212,7 +243,7 @@ class World:
         self.offset_rotation = turned
         applied_base = np.concatenate([self.offset - offset, rotation_vector(
             (self.gello[1] @ turned) @ (self.gello[1] @ offset_rotation).T)])
-        self.residual_motion.append(applied_base)
+        self.pending_residual.append(applied_base)
         return np.concatenate([matrix.T @ applied_base[:3], rotation_vector(offset_rotation.T @ turned)])
 
     def move_objects(self):

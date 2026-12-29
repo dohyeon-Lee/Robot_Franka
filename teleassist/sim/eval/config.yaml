@@ -1,9 +1,10 @@
 # train/checkpoints/의 모든 설정을 노이즈 없이 평가해 eval/outputs/<설정>/에 표·그래프·영상을 만듭니다.
 # 사용법은 sim/README.md
 
-steps: 1800             # 저장된 policy마다 평가할 길이 (15 Hz, 1800 step = 2분, 컵 위치는 항상 같음)
+steps: 1800             # 컵 배치 하나로 평가할 길이 (15 Hz, 1800 step = 2분)
+layouts: 6              # 저장된 policy마다 평가할 컵 배치 수. 성적은 6번을 합쳐서 계산하고, 배치는 모든 policy가 같음
 movie_every_min: 5      # 학습 이 간격(분)마다 영상 하나: outputs/<설정>/while_training/00min.gif, 05min.gif, ... (첫 시드)
 movie_seconds: 20       # 영상 하나의 길이. 0이면 영상 없음
 vla_every: [5, 15]      # VLA처럼 n step마다 정답 움직임만 주는 평가 (residual은 고려 안 함). planner 없는 경우(residual만)는 항상 같이 평가
-vla_at_min: [5, 20]     # 이 학습 시점(분)의 policy로 VLA 평가: outputs/<설정>/with_vla/05min/, 20min/
-workers: 14             # 동시에 돌릴 평가 수
+vla_at_min: [5, 10, 20] # 이 학습 시점(분)의 policy로 VLA 평가: outputs/<설정>/with_vla/05min/, 20min/
+workers: 28             # 동시에 돌릴 평가 수

@@ -16,6 +16,11 @@ REPORTS = ROOT / "reports"
 STILL_WINDOW_S = 5.0
 MOVE_GAP_S = 0.5           # Probe steps further apart than this are separate moves
 MAX_HAND_MOTION_MM = 2.0
+REACT_MM = 1.0             # GELLO motion per step against a push that counts as the human reacting
+EARLIEST_REACTION = 3      # Steps; anything sooner after a push is a coincidence
+REACTION_WINDOW = 22       # Steps after a push in which the reaction is searched
+MIN_REACTIONS = 10
+PUSH_GAP_STEPS = 7         # Pushed steps further apart than this are separate pushes
 LONG_GAP_MS = 150
 RECORDS_PER_MINUTE = 30     # learner.jsonl has one record every 2 s
 MAX_COMMAND_GAP_S = 0.3    # A longer gap means following was turned off
@@ -162,12 +167,11 @@ def policy_summary(session, step):
     used = [record for record in records if "compute_ms" in record]
     if not used:
         return ["policy            실행된 step이 없음"]
-    queries = [record for record in used if record.get("chunk_index", 0) == 0]
-    compute = np.array([record["compute_ms"] for record in (queries or used)])
+    compute = np.array([record["compute_ms"] for record in used])
     stale = sum(record.get("image_age_ms") is None for record in records)
     late = sum(record.get("late", False) for record in records)
-    image_age = np.array([record["image_age_ms"] for record in (queries or used)])
-    weights_age = [record["weights_age_ms"] for record in (queries or used) if record.get("weights_age_ms") is not None]
+    image_age = np.array([record["image_age_ms"] for record in used])
+    weights_age = [record["weights_age_ms"] for record in used if record.get("weights_age_ms") is not None]
     by_policy, by_human, reverted = gripper_changes(step)
     return [
         f"policy 계산       중앙값 {np.median(compute):.0f}, 99% {np.percentile(compute, 99):.0f} ms",
@@ -224,6 +228,52 @@ def probe_summary(signals):
     return lines
 
 
+def reactions(step):
+    """For each push (delay.py): steps until the human starts to move back, and until half of that motion
+    after the middle of the push. None when the human was moving already or did not react."""
+    sent = np.flatnonzero(np.any(step["residual_requested"][:, :3] != 0, axis=1))
+    number = step["step"].ravel()
+    results = []
+    if not len(sent):
+        return results
+    for push in np.split(sent, np.flatnonzero(np.diff(sent) > PUSH_GAP_STEPS) + 1):
+        start, end = push[0], push[0] + REACTION_WINDOW
+        if start < 5 or end >= len(number) or number[end] - number[start - 5] != REACTION_WINDOW + 5:
+            continue                                     # Following was stopped meanwhile
+        moved = step["residual"][push, :3].sum(axis=0)
+        size = np.linalg.norm(moved)
+        if size < 0.5 * np.linalg.norm(step["residual_requested"][push, :3].sum(axis=0)):
+            continue                                     # Refused at the edge of the workspace
+        back = -step["human"][start - 5:end + 1, :3] @ moved / size * 1000
+        before, back = back[:5], back[5:]
+        moving = back > REACT_MM
+        onsets = np.flatnonzero(moving[:-1] & moving[1:])
+        if np.abs(before).max() > REACT_MM or not len(onsets) or onsets[0] < EARLIEST_REACTION \
+                or back[onsets[0]:].sum() < 0.3 * size * 1000:
+            results.append(None)
+            continue
+        path = np.cumsum(back[onsets[0]:])
+        half = onsets[0] + int(np.argmax(path >= path.max() / 2))
+        results.append((int(onsets[0]), half - (push - start).mean()))
+    return results
+
+
+def delay_summary(step, config):
+    results = reactions(step)
+    used = [result for result in results if result is not None]
+    if len(used) < MIN_REACTIONS:
+        return [f"timedelay         유효한 반응이 {len(used)}/{len(results)}번이라 계산하지 않음 ({MIN_REACTIONS}번 이상 필요)"]
+    onset, half = np.array(used).T
+    middle = int(np.floor(np.median(onset) + 0.5))
+    low, high = np.percentile(onset, [10, 90])
+    counts = ", ".join(f"{value:.0f} step {count}번" for value, count in zip(*np.unique(onset, return_counts=True)))
+    return [f"timedelay         중앙값 {np.median(onset):g} step ({np.median(onset) / config['control_hz'] * 1000:.0f} ms), "
+            f"가운데 80% {low:.0f}~{high:.0f} step, 유효 {len(used)}/{len(results)}번",
+            f"  밀기 시작부터 사람이 되돌리기 시작할 때까지: {counts}",
+            f"  밀기의 중간부터 되돌린 동작의 중간까지: 중앙값 {np.median(half):.1f} step",
+            f"  추천 설정       learning.correction_steps: [{middle - 1}, {middle + 1}]"]
+
+
 def summary(session):
     signals = load_signals(session)
     config = yaml.safe_load((session / "config.yaml").read_text())
@@ -259,6 +309,8 @@ def summary(session):
                  f"({config['steering']['moving_mm']:g} mm 또는 {config['steering']['moving_deg']:g}도/step 초과, 방아쇠 포함)")
     if config.get("mode") == "probe":
         lines += probe_summary(signals)
+    if config.get("mode") == "delay":
+        lines += delay_summary(step, config)
     if config.get("mode") in ("policy", "learn"):
         lines += policy_summary(session, step)
         lines.append(steering_per_grasp(step, config))
@@ -275,7 +327,7 @@ def save_report(session, folder=REPORTS):
     path.write_text(text + "\n")
     print(f"{text}\n저장: {path}", flush=True)
     mode = yaml.safe_load((session / "config.yaml").read_text()).get("mode")
-    if mode in ("probe", "policy", "learn"):
+    if mode in ("probe", "delay", "policy", "learn"):
         raw = (session / "signals.jsonl").read_bytes()
         if mode == "learn":    # Long session: only the control steps and the learning curve
             raw = b"".join(line for line in raw.splitlines(keepends=True) if b'"kind": "step"' in line)

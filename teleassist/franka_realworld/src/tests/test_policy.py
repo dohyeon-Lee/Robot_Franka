@@ -10,7 +10,8 @@ from observation import FIELDS, STATE_SIZE, StateHistory, pack, unpack
 HAS_TORCH = all(importlib.util.find_spec(name) for name in ("torch", "torchvision", "cv2"))
 HOME = np.array([0.0, -0.6283, 0.0, -2.5133, 0.0, 1.8850, 0.0, 0.0])
 MAX_STEP = np.array([0.005] * 3 + [np.radians(2.0)] * 3)
-CONFIG = {"residual": {"max_step_mm": 5.0, "max_step_deg": 2.0}, "learning": {"folder": "/nonexistent"}}
+CONFIG = {"residual": {"max_step_mm": 5.0, "max_step_deg": 2.0}, 
+          "learning": {"folder": "/nonexistent", "correction_steps": [5, 7], "present_first": False}}
 
 
 def observation(step=0, joints=HOME, ahead=np.zeros(3), closed=0.0):
@@ -97,11 +98,11 @@ class PolicyTests(unittest.TestCase):
         rgb = np.random.default_rng(0).integers(0, 255, (180, 320, 3), np.uint8)
         state = np.ones(STATE_SIZE, np.float32)
         residual = policy(rgb, state)
-        np.testing.assert_array_equal(residual, np.zeros((5, 7)))
+        np.testing.assert_array_equal(residual, np.zeros(7))
         self.assertFalse(any(p.requires_grad for p in policy.encoder.parameters()))
 
         torch.nn.init.constant_(policy.actor.output.bias, 10.0)    # Every output at its maximum
-        np.testing.assert_allclose(policy(rgb, state), np.tile(np.append(MAX_STEP, 1), (5, 1)), rtol=1e-6)
+        np.testing.assert_allclose(policy(rgb, state), np.append(MAX_STEP, 1), rtol=1e-6)
 
         actor = Actor()
         self.assertEqual(actor.layers[0].in_features, 657)
@@ -124,7 +125,7 @@ class PolicyTests(unittest.TestCase):
         from policy import check_settings, fixed_settings
         settings = fixed_settings(CONFIG)
         check_settings({"settings": settings}, CONFIG)
-        for changed in ({"state_size": 10}, {"average": 1}, {"max_step_mm": 3.0}):
+        for changed in ({"state_size": 10}, {"correction_steps": [7, 9]}, {"present_first": True}, {"max_step_mm": 3.0}):
             with self.assertRaises(ValueError):
                 check_settings({"settings": settings | changed}, CONFIG)
         with self.assertRaises(ValueError):

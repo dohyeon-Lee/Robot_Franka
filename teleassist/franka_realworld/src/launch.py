@@ -13,6 +13,7 @@ import sys
 
 import yaml
 
+from delay import PUSH_STEP_MM
 from paths import ROOT, WORKSPACE
 from probe import STEP_SIZES_MM
 from report import save_report
@@ -38,6 +39,11 @@ def load_config(path):
         raise ValueError("policy.noise_mm은 0 이상이어야 합니다.")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", str(learning["name"])):
         raise ValueError("learning.name에는 영문, 숫자, _, -만 쓸 수 있습니다.")
+    first, last = learning["correction_steps"]
+    if not (isinstance(first, int) and isinstance(last, int) and 0 <= first <= last <= 30):
+        raise ValueError("learning.correction_steps는 [작은 step, 큰 step]이어야 합니다 (0~30의 정수).")
+    if not isinstance(learning["present_first"], bool):
+        raise ValueError("learning.present_first는 true 또는 false여야 합니다.")
     learning["folder"] = str((path.parent / learning["folder"] / str(learning["name"])).resolve())
     config["session_root"] = str((path.parent / config["session_root"]).resolve())
     return config
@@ -122,8 +128,8 @@ class Session:
             settings_path = self.write_yaml("teleop_settings.yaml", settings)
             children.append(self.start("teleop_flow.py", "--settings", settings_path,
                                        "--session", self.folder))
-            if self.config["mode"] == "probe":
-                children.append(self.start("probe.py", "--session", self.folder))
+            if self.config["mode"] in ("probe", "delay"):
+                children.append(self.start(f"{self.config['mode']}.py", "--session", self.folder))
             signal.signal(signal.SIGINT, lambda *_: setattr(self, "stop_requested", True))
             self.show("running")
             print("준비 완료. GELLO 자세를 맞추고 record 버튼으로 시작하세요. 종료: UI 버튼 또는 Ctrl+C", flush=True)
@@ -219,8 +225,8 @@ def run_tests():
 
 def main():
     parser = argparse.ArgumentParser(description="GELLO teleop + residual policy")
-    parser.add_argument("command", nargs="?", default="run", choices=["run", "probe", "policy", "learn", "report", "test"],
-                        help="run: teleop, probe: residual 반응 측정, policy: 학습된 policy만 실행, learn: 조종하면서 학습, report: 결과 다시 계산, test: 로봇 없이 검사")
+    parser.add_argument("command", nargs="?", default="run", choices=["run", "probe", "delay", "policy", "learn", "report", "test"],
+                        help="run: teleop, probe: residual 반응 측정, delay: 로봇 지연과 사람 반응 시간의 합 측정, policy: 학습된 policy만 실행, learn: 조종하면서 학습, report: 결과 다시 계산, test: 로봇 없이 검사")
     parser.add_argument("session", nargs="?", type=Path, help="report할 세션 폴더 (기본: 최근 세션)")
     args = parser.parse_args()
     if args.command == "test":
@@ -240,6 +246,8 @@ def main():
     config["mode"] = args.command
     if config["mode"] == "probe":
         config["residual"]["max_step_mm"] = max(STEP_SIZES_MM)
+    if config["mode"] == "delay":
+        config["residual"]["max_step_mm"] = PUSH_STEP_MM
     run(config)
     return 0
 
