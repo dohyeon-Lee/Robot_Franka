@@ -172,3 +172,101 @@ class SpaceTests(unittest.TestCase):
                 else:
                     np.testing.assert_allclose(rows["human"][1], [0]*6 + [.002], atol=1e-7)
                     np.testing.assert_allclose(rows["total"][1], rows["human"][1]+rows["residual"][1])
+
+    @unittest.skipUnless(HAS_TORCH, "torch unavailable")
+    def test_joint_exploration_tracks_bounded_feedback_and_returns_to_zero(self):
+        from policy import JointExplorationNoise
+        limit = np.radians(.4)
+        generator = JointExplorationNoise(.2, limit, (3, 3), seed=123)
+        offset = np.zeros(7)
+        first = generator.step(offset)
+        np.testing.assert_allclose(first * 3, generator.target)
+        # Simulate the first command being dropped. Use the actual offset, not the request.
+        for _ in range(2):
+            offset += generator.step(offset)
+        np.testing.assert_allclose(offset, generator.target)
+        for _ in range(3):
+            offset += generator.step(offset, returning=True)
+        np.testing.assert_allclose(offset, 0, atol=1e-12)
+        generator = JointExplorationNoise(10, limit, (3, 8), seed=7)
+        for _ in range(300):
+            change = generator.step(offset)
+            self.assertLessEqual(np.linalg.norm(change), limit + 1e-12)
+            offset += change
+
+    @unittest.skipUnless(HAS_TORCH and importlib.util.find_spec("rclpy"), "ROS or torch unavailable")
+    def test_joint_noise_warmup_feedback_replay_and_handover(self):
+        import cv2
+        import torch
+        from rclpy.node import Node
+        from std_msgs.msg import Float64MultiArray
+        from assist_node import AssistNode
+        from policy_node import PolicyNode
+        from policy import JointExplorationNoise, MIN_UPDATES
+        from replay import ReplayBuffer
+        from observation import JOINT_ACTION, unpack
+        jpeg = cv2.imencode(".jpg", np.zeros((180, 320, 3), np.uint8))[1].tobytes()
+        cfg = settings("joint")
+        cfg["policy"].update(joint_noise_deg=.2, noise_hold_steps=[3, 8])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(Node, "__init__", return_value=None), \
+                patch.object(Node, "create_publisher", side_effect=lambda *args: Mock()), \
+                patch.object(Node, "create_subscription"), patch.object(Node, "create_timer"):
+            session = Path(tmp)
+            writer = ExperienceWriter(session, cfg)
+            self.addCleanup(writer.file.close)
+            actor = Mock(updates=MIN_UPDATES-1)
+            actor.weights_age_ms.return_value = 1.
+            actor.return_value = np.tile(np.r_[.001, np.zeros(6), 1.], (4, 1))
+            assist = AssistNode(cfg, "best_effort", io.StringIO())
+            policy = PolicyNode(cfg, actor, io.StringIO(), writer, session)
+            self.assertIsNotNone(policy.joint_noise)
+            policy.joint_noise = JointExplorationNoise(.2, motion_scale(cfg)[0], seed=7)
+            assist.following = True
+
+            def tick():
+                msg = Float64MultiArray(data=[*HOME, 0.])
+                assist.on_gello(msg)
+                assist.on_joints(msg)
+                assist.on_ee_pose(Float64MultiArray(data=[0.] * 6))
+                assist.control_step()
+                policy.on_image(Mock(data=jpeg))
+                policy.on_observation(assist.observation_pub.publish.call_args.args[0])
+                answer = policy.action_pub.publish.call_args.args[0]
+                assist.on_action(answer)
+                return unpack(answer.data, JOINT_ACTION)
+
+            for _ in range(25):
+                answer = tick()
+                self.assertFalse(answer["residual"].any() or answer["gripper"].any())
+            self.assertTrue(np.any(assist.sent[:7] != HOME))
+            rows = read_experience(session / filenames(cfg)[0], config=cfg)
+            self.assertTrue(rows["noise"].any())
+            np.testing.assert_array_equal(rows["residual"], rows["noise"])
+            np.testing.assert_allclose(rows["total"], rows["noise"], atol=1e-8)
+            np.testing.assert_allclose(rows["state"][:, 8:15], rows["total"]/motion_scale(cfg), atol=1e-6)
+            buffer = ReplayBuffer("cpu", motion_scale(cfg), [5, 7], capacity=40, read=lambda _: np.zeros(1))
+            buffer.add(rows, session)
+            np.testing.assert_allclose(buffer.targets(torch.tensor([0]))[..., :7], 0)
+            pause = session / "pause_learning.request"
+            pause.touch()
+            for _ in range(10):
+                tick()
+            np.testing.assert_allclose(assist.sent[:7], HOME, atol=1e-9)
+            pause.unlink()
+            for _ in range(5):
+                tick()
+            actor.updates = MIN_UPDATES
+            for _ in range(15):
+                answer = tick()
+                if answer["residual"].any():
+                    break
+                self.assertFalse(answer["gripper"].any())
+            self.assertTrue(answer["residual"].any())
+            self.assertFalse(answer["noise"].any())
+            np.testing.assert_allclose(assist.sent[:7], HOME, atol=1e-9)
+            self.assertIsNone(policy.joint_noise)
+            self.assertIsNone(PolicyNode(cfg, actor, io.StringIO()).joint_noise)
+            actor.updates = 0
+            self.assertIsNone(PolicyNode(dict(cfg, mode="policy"), actor, io.StringIO()).joint_noise)
+            cfg["policy"]["joint_noise_deg"] = 0
+            self.assertIsNone(PolicyNode(cfg, actor, io.StringIO()).joint_noise)

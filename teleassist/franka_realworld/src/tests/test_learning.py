@@ -119,6 +119,60 @@ class ReplayTests(unittest.TestCase):
                 np.testing.assert_allclose(target[k, :6], (residual + human) / MAX_STEP, atol=1e-5)
                 self.assertEqual(target[k, 6], 2 * rows["closed"][i + k + 3] - 1)
 
+    def test_joint_mask_uses_hand_motion_and_keeps_delayed_targets(self):
+        from replay import ReplayBuffer
+        from observation import motion_scale
+        from experience import row_type, filenames
+        cfg = config("")
+        cfg["action_space"] = "joint"
+        cfg["residual"]["max_joint_step_deg"] = 0.4
+        old = filenames(cfg)
+        cfg["learning"]["human_only"] = True
+        self.assertTrue(set(old).isdisjoint(filenames(cfg)))
+        scale = motion_scale(cfg)
+        rows = np.zeros(13, row_type(cfg))
+        rows["step"] = np.arange(len(rows))
+        rows["residual"] = 0.2 * scale
+        rows["human"][1, 6] = 0.00001  # raw joint jitter does not count
+        rows["eef_human"][2, 0] = 0.002
+        rows["pull"][3] = 1
+        rows["eef_human"][5, 4] = np.radians(0.6)
+        rows["human"][[8, 10]] = 0.3 * scale
+        buf = ReplayBuffer("cpu", scale, [5, 7], capacity=32, read=number,
+                           intervention_limits=steering_limits(config("")))
+        buf.add(rows[:12], Path("."))
+        self.assertEqual(len(buf), 0)
+        buf.add(rows[12:], Path("."), 12)
+        np.testing.assert_array_equal(buf.choices, [0])
+        batch = buf.sample(1, np.random.default_rng(0))
+        np.testing.assert_array_equal(batch["human_mask"], [[False, True, True, False, True]])
+        wanted = batch["wanted"][0]
+        np.testing.assert_allclose(wanted[:, 0], [0.3, 0.3, 0.4, 0.3, 0.3], atol=1e-6)
+
+    def test_human_only_any_gripper_or_arm_action_within_exact_chunk(self):
+        from replay import ReplayBuffer
+        for field, value in [("pull", 1), ("changed_by", HUMAN), ("human", 0.002)]:
+            rows = steps(20)
+            rows["residual"] = MAX_STEP
+            rows["closed"] = 1
+            rows["changed_by"][2] = POLICY
+            rows[field][6] = value
+            buf = ReplayBuffer("cpu", MAX_STEP, [5, 7], capacity=32, read=number,
+                               intervention_limits=steering_limits(config("")))
+            buf.add(rows, Path("."))
+            np.testing.assert_array_equal(buf.choices, [1, 2, 3, 4, 5])
+            buf.drop_oldest(3)
+            np.testing.assert_array_equal(buf.choices, [0, 1, 2])
+
+    def test_human_only_rejects_chunk_across_gap(self):
+        from replay import ReplayBuffer
+        rows = steps(13)
+        rows["pull"][1] = 1
+        rows["step"][11:] += 1
+        buf = ReplayBuffer("cpu", MAX_STEP, [5, 7], capacity=32, read=number,
+                           intervention_limits=steering_limits(config("")))
+        self.assertEqual(buf.add(rows, Path(".")), 0)
+
     def test_a_silent_human_leaves_the_residual_as_its_own_target(self):
         from replay import ReplayBuffer
         rows = steps(60, seed=5)
@@ -185,6 +239,25 @@ class LearnerTests(unittest.TestCase):
             plan = choose(denoiser.sample(torch.full((1, 8), float(sign))).numpy(), np.zeros(6))
             np.testing.assert_allclose(plan, np.tile(sign * motion.numpy(), (4, 1)), atol=0.15)
 
+    def test_masked_loss_has_no_gradient_on_inactive_steps(self):
+        import torch
+        from unittest.mock import patch
+        from diffusion import Denoiser
+        model = Denoiser(2, 8, width=8, blocks=0)
+        predicted = torch.ones(2, HORIZON, 8, requires_grad=True)
+        mask = torch.tensor([[1, 0, 0, 0, 0], [1, 0, 1, 0, 1]], dtype=torch.bool)
+        inputs = torch.zeros(2, 2), torch.zeros_like(predicted)
+        with patch.object(model, "forward", return_value=predicted), \
+                patch("torch.randn_like", side_effect=torch.zeros_like):
+            loss, _ = model.loss(*inputs, mask)
+            loss.backward()
+            self.assertEqual(loss.item(), 40)
+            self.assertTrue((predicted.grad[~mask] == 0).all())
+            self.assertTrue((predicted.grad[mask] == 2.5).all())
+            full, _ = model.loss(*inputs)
+            all_active, _ = model.loss(*inputs, torch.ones_like(mask))
+            torch.testing.assert_close(full, all_active)
+
     def test_the_gradient_does_not_depend_on_the_size_of_the_parts(self):
         import torch
         from unittest.mock import patch
@@ -234,10 +307,72 @@ class LearnerTests(unittest.TestCase):
             learner.buffer.add(rows[17:], Path("."), 17)
             self.assertTrue(learner.ready())
 
+    def test_manual_pause_keeps_weights_fixed_and_collects_until_resume(self):
+        import json
+        from unittest.mock import Mock, MagicMock
+        from learner import Learner
+        with tempfile.TemporaryDirectory() as folder:
+            session = Path(folder)
+            learner = Learner.__new__(Learner)
+            learner.session = session
+            learner.trainer = Mock(updates=800)
+            learner.pause_at = 0
+            learner.buffer = MagicMock(human_only=True, total=2000, min_transitions=1)
+            learner.buffer.__len__.return_value = 2000
+            learner.ready = Mock(return_value=True)
+            learner.next_update = 0
+            learner.update, learner.publish = Mock(), Mock()
+            learner.sync_pause(initial=True)
+            request = session / "pause_learning.request"
+            request.touch()
+            learner.sync_pause()
+            self.assertIn("paused at 800", (session / "learner.txt").read_text())
+            for _ in range(3):
+                learner.sync_pause()
+                learner.train_once("live")
+            learner.update.assert_not_called()
+            learner.publish.assert_not_called()
+            request.unlink()
+            learner.sync_pause()
+            learner.train_once("live")
+            learner.update.assert_called_once()
+            learner.publish.assert_called_once_with("live")
+            events = (session / "learning_events.jsonl").read_text().splitlines()
+            self.assertEqual([json.loads(x)["paused"] for x in events], [False, True, False])
+
+    def test_auto_pause_after_publishing_800_then_resume_at_801(self):
+        import json
+        from unittest.mock import Mock
+        from learner import Learner
+        with tempfile.TemporaryDirectory() as folder:
+            learner = Learner.__new__(Learner)
+            learner.session = Path(folder)
+            learner.paused, learner.pause_at = False, 800
+            learner.next_update = 0
+            learner.trainer = Mock(updates=799)
+            learner.ready = Mock(return_value=True)
+            learner.status = Mock(return_value="status")
+            learner.update = lambda: setattr(learner.trainer, "updates", learner.trainer.updates + 1)
+            published = []
+            learner.publish = lambda path: published.append((learner.trainer.updates, learner.paused))
+            learner.train_once("live")
+            state = json.loads((learner.session / "learning_state.json").read_text())
+            self.assertEqual((state["updates"], state["paused"], state["automatic"]), (800, True, True))
+            learner.next_update = 0
+            learner.sync_pause()
+            learner.train_once("live")
+            self.assertEqual(published, [(800, False)])
+            (learner.session / "pause_learning.request").unlink()
+            learner.sync_pause()
+            learner.train_once("live")
+            self.assertEqual(published, [(800, False), (801, False)])
+
     def test_rate_limit_publishes_each_update_without_catching_up(self):
         from unittest.mock import Mock, call, patch
         import learner as module
         learner = Mock()
+        learner.paused = False
+        learner.pause_at = 0
         learner.next_update = 0.0
         learner.ready.return_value = True
         with patch.object(module.time, "monotonic") as clock:

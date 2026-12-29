@@ -116,7 +116,8 @@ def output_size(config):
 
 
 JOINT_ACTION = {"residual": 7, "gripper": 1, "noise": 7}
-JOINT_FIELDS = {**FIELDS, "joint_human": 7, "joint_residual": 7, "joint_total": 7}
+JOINT_FIELDS = {**FIELDS, "joint_human": 7, "joint_residual": 7, "joint_total": 7,
+                "joint_noise": 7, "joint_offset": 7, "sent_offset": 7}
 
 
 class JointHistory:

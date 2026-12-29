@@ -1,4 +1,4 @@
-"""When does the human count as steering? Only to see progress; learning does not use it."""
+"""When does the human count as steering? Shared by reporting and the diffusion loss mask."""
 import numpy as np
 
 PARTS = (slice(0, 3), slice(3, 6))

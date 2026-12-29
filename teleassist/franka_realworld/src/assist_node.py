@@ -42,6 +42,7 @@ class AssistNode(Node):
         bounds = None if workspace is None else [workspace[axis] for axis in "xyz"]
         args = self.arm, max_step[0], max_step[3], bounds
         if self.joint_mode:
+            self.allow_joint_noise = config.get("mode") == "learn" and config["policy"].get("joint_noise_deg", 0) > 0
             self.offset = JointOffset(*args, motion_scale(config)[0])
         else:
             self.offset = (TranslationOffset if space == "xyz" else HandOffset)(*args)
@@ -136,6 +137,12 @@ class AssistNode(Node):
         requested = action["residual"] + action["noise"]
         q = self.gello[:7]
         if self.joint_mode:
+            # Exploration and learned commands are mutually exclusive, including during return.
+            exploring = bool(action["noise"].any())
+            if exploring and (not self.allow_joint_noise or action["residual"].any() or action["gripper"].any()):
+                requested = np.zeros(7)
+                action["gripper"].fill(0)
+                exploring = False
             before = self.offset.bounded(q, self.offset.delta)
             pose = self.arm.hand(before)
             requested_pose = self.arm.hand(before + requested)
@@ -144,12 +151,14 @@ class AssistNode(Node):
             desired = self.offset.bounded(q, self.offset.delta)
             last_q, last_desired = self.previous_joints if self.previous is not None else (q, desired)
             joint_values = dict(joint_human=q - last_q, joint_total=desired - last_desired,
-                                joint_residual=joint_residual)
+                                joint_residual=joint_residual,
+                                joint_noise=joint_residual if exploring else np.zeros(7),
+                                joint_offset=self.offset.delta, sent_offset=self.offset.b)
             self.previous_joints = q, desired
             # Keep Cartesian diagnostics comparable across modes.
             requested = motion(pose, requested_pose, pose[1])
             residual = motion(pose, self.arm.hand(desired), pose[1])
-            noise = np.zeros(6)
+            noise = residual if exploring else np.zeros(6)
         else:
             residual = self.offset.step(requested, q)
             noise = action["noise"] * applied_share(residual, requested)

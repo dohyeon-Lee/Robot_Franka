@@ -1,0 +1,5 @@
+세션              20261230_010317
+설정              15 Hz, joint, residual {'max_step_mm': 5.0, 'max_step_deg': 1.0, 'max_joint_step_deg': 0.4}
+GELLO 수신 주기   20.8 Hz, 최대 공백 80 ms, 150 ms 초과 0번
+EE 모델 차이      최대 0.00 mm (1 mm를 크게 넘으면 Jacobian 기준점 확인)
+추종 구간이 없어 손떨림과 추종 오차는 계산하지 않았습니다.

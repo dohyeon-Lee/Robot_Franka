@@ -37,11 +37,12 @@ residual policy (항상) ──┘        │
 | 모델 | Live Imitation 구조: ResNet-34(GroupNorm, 처음부터 학습, 128×128) + diffusion head. 약 3,240만 파라미터 |
 | policy 출력 | 다음 5 step의 이동·회전·그리퍼. 4 step 실행하고 다시 예측. 업데이트 500번까지는 0 |
 | 모방 정답 | 그 step의 residual(노이즈 제외) + `correction_steps`(5~7) step 뒤 사람 동작의 평균. 그리퍼는 3 step 뒤 상태. `present_first: true`면 처음 1000 step만 그 순간의 동작 |
-| 탐색 노이즈 | 끔 (`noise_mm: 0`) |
+| 탐색 노이즈 | joint 학습은 500회 미만 실제 팔에 적용 (`joint_noise_deg: 0.6`, 3~8 step). 추종 즉시 자동 이동 가능. EEF와 XYZ는 `noise_mm: 0` |
 | 학습 | 배치 960(240씩 4번), 초당 최대 8회, 매 업데이트 직후 배포. policy는 예측 직전에 최신 가중치 확인 |
 | 학습 중 가중치 전달 | 메모리 `/dev/shm/teleassist_<세션>.pt`. `franka_realworld/outputs/<learning.name>/`에 30초마다와 종료 때 저장 |
-| 학습 데이터 파일 | `experience_rgb_state145.f32` |
-| `learning.name` | `cup_human5to7_diffusion`. 처음부터 새로 학습. 9~11이 측정값이지만 실기에서 5~7이 더 잘 됐음 |
+| 학습 데이터 파일 | `experience_rgb_crop_step_mask_state145.f32` |
+| `learning.human_only` | 기본 true. 5개 동작 중 사람이 팔 또는 그리퍼를 조작한 step에만 loss 적용. 학습 이름과 파일명에 `_step_mask` 추가. 기준은 README.md 참조 |
+| `learning.name` | `cup_human5to7_diffusion_crop`. 처음부터 새로 학습. 9~11이 측정값이지만 실기에서 5~7이 더 잘 됐음 |
 
 - 새 step이 2초 넘게 없으면(HOME 이동, 대기) 학습을 쉽니다. 같은 데이터만 반복해 과적합하지 않게 하기 위해서입니다.
 - 회전 출력, policy 그리퍼, 방아쇠 토글, 실제 공구와 테이블 간격은 리포트와 함께 실기에서 확인합니다.
@@ -134,7 +135,7 @@ record 버튼 ──> teleop_flow ── 추종 ON/OFF 토픽 ──> Franka 노
 
 ## 7. 그다음 단계와 정한 것
 
-- 왼쪽 손목 RGB를 128×128로 줄여 씁니다. 모델은 Live Imitation(arXiv 2612.16126) 구조이고 `actor_diffusion_state145.pt`와 `learner_diffusion_state145.pt`를 저장합니다. 이 모델은 실기 미확인입니다. 이전 모델(ImageNet ResNet-18 + 원스텝 MLP)의 체크포인트는 목록에 나오지 않고, 그 데이터로는 새로 학습할 수 있습니다(Data only).
+- 왼쪽 손목 RGB의 중앙 정사각형을 128×128로 줄여 씁니다. 모델은 Live Imitation(arXiv 2612.16126) 구조이고 `actor_diffusion_crop_step_mask_state145.pt`와 `learner_diffusion_crop_step_mask_state145.pt`를 저장합니다. 이 모델은 실기 미확인입니다. 전체 화면을 축소하던 기존 세션의 데이터와 체크포인트는 중앙 크롭 학습 목록에서 제외됩니다.
 - [논의 중, 미정] 실제 물리와 손목 영상이 있는 시뮬레이터 실험. 실기 전 확인용으로는 robosuite(Panda, 손목 카메라), 작업을 늘리는 용도로는 OCBench를 후보로 이야기했습니다.
 - 추종 중에 누적 residual을 자동으로 줄이지 않습니다. 어긋남이 커지면 record로 끝내고 HOME에서 다시 시작합니다. 이렇게 끊은 것은 실패가 아니라 중간에 잘린 것으로 봅니다.
 - 기본 설정에서 이전 기록으로 정했던 `residual.workspace_m`을 제거했습니다. 과거 설정에 명시된 경계는 지원합니다. 기본 설정에서는 policy와 probe, delay 모두 테이블 높이를 검사하지 않습니다.

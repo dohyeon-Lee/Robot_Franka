@@ -171,14 +171,16 @@ def policy_summary(session, step):
     used = [record for record in records if "compute_ms" in record]
     if not used:
         return ["policy            실행된 step이 없음"]
-    compute = np.array([record["compute_ms"] for record in used])
+    predictions = [record for record in used if not record.get("joint_exploration")]
+    compute = np.array([record["compute_ms"] for record in predictions or used])
+    timing_label = "policy 계산" if predictions else "탐색 계산"
     stale = sum(record.get("image_age_ms") is None for record in records)
     late = sum(record.get("late", False) for record in records)
     image_age = np.array([record["image_age_ms"] for record in used])
     weights_age = [record["weights_age_ms"] for record in used if record.get("weights_age_ms") is not None]
     by_policy, by_human, reverted = gripper_changes(step)
     return [
-        f"policy 계산       중앙값 {np.median(compute):.0f}, 99% {np.percentile(compute, 99):.0f} ms",
+        f"{timing_label}       중앙값 {np.median(compute):.0f}, 99% {np.percentile(compute, 99):.0f} ms",
         f"policy 영상 지연  중앙값 {np.median(image_age):.0f}, 99% {np.percentile(image_age, 99):.0f} ms",
         f"policy 누락       step의 {np.mean(~step['residual_received']):.1%}, 영상 끊김 {stale} step, 지연 폐기 {late} step",
         *([f"가중치 나이       중앙값 {np.median(weights_age):.0f}, 99% {np.percentile(weights_age, 99):.0f} ms"]
@@ -196,6 +198,8 @@ def learning_summary(session):
         return ["학습              쓸 수 있는 step이 없음"]
     lines = [f"학습              데이터 {used[-1]['steps']} step, 업데이트 {records[-1]['updates']}회",
              "  분   조종 시간   모방 오차   residual 크기"]
+    if "eligible_chunks" in used[-1]:
+        lines.insert(1, f"사람 개입 청크    누적 {used[-1]['eligible_chunks']}개")
     for start in range(0, len(used), RECORDS_PER_MINUTE):
         part = used[start:start + RECORDS_PER_MINUTE]
 

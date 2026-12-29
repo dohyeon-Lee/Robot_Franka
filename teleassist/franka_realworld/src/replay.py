@@ -6,6 +6,7 @@ import torch
 
 from diffusion import HORIZON
 from observation import HUMAN, POLICY
+from steering import human_moved
 from wrist_image import rgb_image
 
 CAPACITY = 200_000     # Steps, about 3.7 hours at 15 Hz. The images then take 10 GB
@@ -26,7 +27,7 @@ class ReplayBuffer:
     """
 
     def __init__(self, device, max_step, correction_steps, present_first=False, capacity=CAPACITY, motion_dim=None,
-                 read=read_rgb):
+                 read=read_rgb, intervention_limits=None):
         self.device, self.read = device, read
         self.max_step = max_step
         self.motion_dim = motion_dim or len(max_step)
@@ -38,6 +39,9 @@ class ReplayBuffer:
         self.images = None                            # Grows by doubling
         self.columns = None                           # name: tensor with `capacity` rows
         self.size = 0
+        self.intervention_limits = intervention_limits
+        self.human_only = intervention_limits is not None
+        self.intervened = np.zeros(capacity, bool)
         self.steps = np.zeros(capacity)               # Step number of each row; a jump is a gap
         self.choices = np.zeros(0, int)               # Rows whose next steps are known
         self.policy_change = None                     # Row in which the policy last changed the gripper
@@ -54,12 +58,20 @@ class ReplayBuffer:
         self.store_images([session / "images" / f"{i:06d}.jpg" for i in range(start, start + len(rows))])
         self.store(rows)
         self.choices = self.usable_rows()
-        self.total += len(self.choices) - before
+        added = len(self.choices) - before
+        self.total += added
+        return added
 
     def usable_rows(self):
         """Rows that are followed by `rows_after` rows without a gap"""
         gaps = np.concatenate([[0], np.cumsum(np.diff(self.steps[:self.size]) != 1)])
-        return np.flatnonzero(gaps[self.rows_after:] == gaps[:-self.rows_after])
+        valid = gaps[self.rows_after:] == gaps[:-self.rows_after]
+        if self.human_only and len(valid):
+            # Observation i predicts actions i+1..i+HORIZON. Later corrections
+            # and gripper lookahead affect labels only, never chunk eligibility.
+            actions = self.intervened[1:len(valid) + HORIZON]
+            valid &= np.lib.stride_tricks.sliding_window_view(actions, HORIZON).any(axis=1)
+        return np.flatnonzero(valid)
 
     def store_images(self, paths):
         with ThreadPoolExecutor(4) as pool:
@@ -87,7 +99,12 @@ class ReplayBuffer:
                             for name, value in values.items()}
         for name, value in values.items():
             self.columns[name][self.size:self.size + len(rows)] = torch.as_tensor(np.asarray(value, np.float32))
-        self.steps[self.size:self.size + len(rows)] = rows["step"]
+        dest = slice(self.size, self.size + len(rows))
+        self.steps[dest] = rows["step"]
+        if self.human_only:
+            arm = rows["eef_human"] if "eef_human" in rows.dtype.names else rows["human"]
+            self.intervened[dest] = (human_moved(arm, rows["pull"], self.intervention_limits)
+                                     | (rows["changed_by"] == HUMAN))
         for index, row in enumerate(rows, self.size):
             self.correct_gripper(index, row)
         self.size += len(rows)
@@ -106,7 +123,8 @@ class ReplayBuffer:
     def drop_oldest(self, count):
         for column in (self.images, *self.columns.values()):
             column[:self.size - count] = column[count:self.size].clone()
-        self.steps[:self.size - count] = self.steps[count:self.size].copy()
+        for column in (self.steps, self.intervened):
+            column[:self.size - count] = column[count:self.size].copy()
         self.size -= count
         self.demonstration = max(0, self.demonstration - count)
         self.choices = self.usable_rows()
@@ -117,17 +135,20 @@ class ReplayBuffer:
         choices = self.choices
         if self.demonstration:    # Only it, until there are as many steps with the policy; then only those
             alone = np.searchsorted(choices, self.demonstration)
-            choices = choices[alone:] if len(choices) - alone >= DEMO_STEPS else choices[:alone]
+            choices = choices[alone:] if not alone or len(choices) - alone >= DEMO_STEPS else choices[:alone]
         indices = random.choice(choices, batch_size)
         row = torch.as_tensor(indices, device=self.device)
-        return {"wanted": self.targets(row), "rgb": self.images[row], "state": self.columns["state"][row]}
+        batch = {"wanted": self.targets(row), "rgb": self.images[row], "state": self.columns["state"][row]}
+        if self.human_only:
+            actions = indices[:, None] + 1 + np.arange(HORIZON)
+            batch["human_mask"] = torch.as_tensor(self.intervened[actions], device=self.device)
+        return batch
 
     def targets(self, row):
         """For each of the next HORIZON steps: its residual plus what the human did about it, and the gripper.
 
         The human sees a residual only after the delay of the robot and reacts later still, so the mean
-        human motion of the `correction_steps` after it belongs to it. When the human leaves the policy
-        alone, the residual was right. The same as in sim/train/src/learn.py.
+        human motion of the `correction_steps` after it belongs to it. Masking does not change the target formula.
         """
         action, intended = row[:, None] + 1 + torch.arange(HORIZON, device=self.device), self.columns["intended"]
         later = action[..., None] + torch.arange(self.first, self.last + 1, device=self.device)

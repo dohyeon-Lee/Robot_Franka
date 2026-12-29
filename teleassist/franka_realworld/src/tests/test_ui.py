@@ -6,6 +6,34 @@ HAS_TK = all(importlib.util.find_spec(name) for name in ("tkinter", "PIL"))
 
 @unittest.skipUnless(HAS_TK, "Tk or Pillow is not installed here")
 class UiStateTests(unittest.TestCase):
+    def test_learning_button_waits_for_acknowledgement(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import Mock
+        from ui import Window
+        with tempfile.TemporaryDirectory() as folder:
+            window = Window.__new__(Window)
+            window.session = Path(folder)
+            window.phase = "following"
+            window.learning_button = Mock()
+            window.pause_request = window.session / "pause_learning.request"
+            state = window.session / "learning_state.json"
+            window.show_learning()
+            button = window.learning_button.configure
+            button.assert_not_called()
+            state.write_text(json.dumps({"paused": False}))
+            window.show_learning()
+            button.assert_called_with(text="Pause Learning", state="normal")
+            window.toggle_learning()
+            button.assert_called_with(text="Pausing...", state="disabled")
+            state.write_text(json.dumps({"paused": True}))
+            window.show_learning()
+            button.assert_called_with(text="Resume Learning", state="normal")
+            window.toggle_learning()
+            button.assert_called_with(text="Resuming...", state="disabled")
+            self.assertFalse(window.pause_request.exists())
+
     def test_phase_comes_from_the_flow_only_while_running(self):
         from ui import current_phase
         self.assertEqual(current_phase({}, {}), "preparing")

@@ -44,6 +44,13 @@ def load_config(path, space=None):
     first, last = learning["correction_steps"]
     if not (isinstance(first, int) and isinstance(last, int) and 0 <= first <= last <= 30):
         raise ValueError("learning.correction_steps는 [작은 step, 큰 step]이어야 합니다 (0~30의 정수).")
+    pause_at = learning.get("pause_at_updates", 0)
+    if type(pause_at) is not int or pause_at < 0:
+        raise ValueError("learning.pause_at_updates must be a nonnegative integer")
+    if not isinstance(learning.get("human_only", False), bool):
+        raise ValueError("learning.human_only must be true or false")
+    if learning.get("human_only"):
+        learning["name"] += "_step_mask"
     if not isinstance(learning["present_first"], bool):
         raise ValueError("learning.present_first는 true 또는 false여야 합니다.")
     space = space or config.get("action_space", "eef")
@@ -56,6 +63,13 @@ def load_config(path, space=None):
             raise ValueError("max_joint_step_deg must be positive")
         if config["policy"]["noise_mm"] != 0:
             raise ValueError("Joint mode requires noise_mm: 0")
+        sigma = config["policy"].get("joint_noise_deg", 0)
+        hold = config["policy"].get("noise_hold_steps", [3, 8])
+        if type(sigma) not in (float, int) or not math.isfinite(sigma) or sigma < 0:
+            raise ValueError("joint_noise_deg must be finite and nonnegative")
+        if (not isinstance(hold, list) or len(hold) != 2 or any(type(i) is not int for i in hold)
+                or not 1 <= hold[0] <= hold[1] < 2**63 - 1):
+            raise ValueError("noise_hold_steps must be two ordered positive integers")
     if space != "eef":
         learning["name"] += "_" + model_tag(config)
     learning["folder"] = str((path.parent / learning["folder"] / str(learning["name"])).resolve())
@@ -268,6 +282,9 @@ def main():
         config["residual"]["max_step_mm"] = PUSH_STEP_MM
     if args.command in ("learn", "policy", "probe", "delay") and "workspace_m" not in config["residual"]:
         print("No TeleAssist XYZ bounds. Residuals can move below the former Z limit. Check clearance.", flush=True)
+    if args.command == "learn" and config["action_space"] == "joint" and config["policy"].get("joint_noise_deg"):
+        print("Joint exploration enabled. The robot can move automatically as soon as following starts, "
+              "even before policy activation.", flush=True)
     run(config)
     return 0
 

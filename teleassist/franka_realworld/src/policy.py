@@ -100,6 +100,8 @@ def fixed_settings(config):
     extra = {} if action_space(config) == "eef" else {"action_space": action_space(config)}
     if action_space(config) == "joint":
         extra["max_joint_step_deg"] = config["residual"]["max_joint_step_deg"]
+    if learning.get("human_only"):
+        extra["human_only"] = {"loss": "step_mask", "steering": dict(config["steering"])}
     return {**extra, "correction_steps": list(learning["correction_steps"]), "present_first": learning["present_first"],
             "vision": f"resnet34_groupnorm_rgb_{WIDTH}x{HEIGHT}",
             "head": f"diffusion_{HORIZON}_{EXECUTE}", "state_size": state_size(config),
@@ -110,6 +112,34 @@ def check_settings(saved, config):
     if saved.get("settings") != fixed_settings(config):
         raise ValueError(f"저장된 학습은 지금과 정답 방식, policy 입력 또는 residual 한도가 다릅니다: {saved.get('settings', '이전 형식')}. "
                          "config.yaml을 되돌리거나 learning.name을 새로 정하세요.")
+
+
+class JointExplorationNoise:
+    """Interpolate to zero-centred joint offsets using feedback after the shared limits."""
+
+    def __init__(self, sigma_deg, max_step, hold=NOISE_HOLD_STEPS, seed=None):
+        self.sigma = np.radians(sigma_deg)
+        self.max_step = max_step
+        self.low, self.high = hold
+        self.random = np.random.default_rng(seed)
+        self.reset()
+
+    def reset(self):
+        self.remaining = 0
+        self.returning = False
+
+    def step(self, offset, returning=False):
+        # Never integrate a request that the assist node may have clipped or dropped.
+        if returning and not self.returning:
+            self.remaining = self.low
+        if not returning and (self.returning or self.remaining == 0):
+            self.target = self.random.normal(0, self.sigma, 7)
+            self.remaining = int(self.random.integers(self.low, self.high + 1))
+        self.returning = returning
+        difference = -offset if returning else self.target - offset
+        change = limit_norm(difference / max(1, self.remaining), self.max_step)
+        self.remaining = max(0, self.remaining - 1)
+        return change
 
 
 class ExplorationNoise:

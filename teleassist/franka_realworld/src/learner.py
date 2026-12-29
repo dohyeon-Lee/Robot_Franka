@@ -43,10 +43,14 @@ class Learner:
         self.folder = Path(config["learning"]["folder"])
         self.random = np.random.default_rng(seed)
         self.data_file, self.actor_file, self.checkpoint_file = filenames(config)
+        limits = steering_limits(config) if config["learning"].get("human_only") else None
         self.buffer = ReplayBuffer(device, motion_scale(config), config["learning"]["correction_steps"],
-                                   config["learning"]["present_first"], motion_dim=output_size(config) - 1)
+                                   config["learning"]["present_first"], motion_dim=output_size(config) - 1,
+                                   intervention_limits=limits)
         self.trainer = Trainer(device, config)
         self.rows_read = 0
+        self.paused = False
+        self.pause_at = config["learning"].get("pause_at_updates", 0)
         self.next_update = 0.0
         self.last_step = -np.inf  # When new steps last arrived
         self.moved = []           # Did the human steer? For the steps since the last report
@@ -67,9 +71,10 @@ class Learner:
     def read_new_steps(self):
         rows = read_experience(self.session / self.data_file, self.rows_read, self.config)
         if len(rows):
-            self.buffer.add(rows, self.session, self.rows_read)
+            added = self.buffer.add(rows, self.session, self.rows_read)
             self.rows_read += len(rows)
-            self.last_step = time.monotonic()
+            if added or not self.buffer.human_only:
+                self.last_step = time.monotonic()
             human = rows["eef_human"] if "eef_human" in rows.dtype.names else rows["human"]
             self.moved.extend(human_moved(human, rows["pull"], steering_limits(self.config)))
 
@@ -79,15 +84,35 @@ class Learner:
     def update(self):
         self.metrics = self.trainer.update(self.buffer.sample(BATCH_SIZE, self.random))
 
+    def sync_pause(self, initial=False):
+        """Acknowledge the operator between complete optimizer steps and publications."""
+        request = self.session / "pause_learning.request"
+        automatic = bool(self.pause_at and self.trainer.updates == self.pause_at)
+        if automatic:
+            self.pause_at = 0  # Resume must be able to advance past this update.
+            request.touch()
+        requested = request.exists()
+        if not initial and requested == self.paused:
+            return
+        self.paused = requested
+        event = {"t": time.monotonic(), "paused": self.paused, "updates": self.trainer.updates,
+                 "automatic": automatic}
+        write_atomically(self.session / "learner.txt", lambda path: path.write_text(self.status()))
+        write_atomically(self.session / "learning_state.json", lambda path: path.write_text(json.dumps(event)))
+        with (self.session / "learning_events.jsonl").open("a") as log:
+            log.write(json.dumps(event) + "\n")
+
     def train_once(self, live):
         """Return seconds to wait. Never catch up with a burst after a pause or slow update."""
-        if not self.ready():
+        if self.paused or not self.ready():
             return 0.02
         now = time.monotonic()
         if now >= self.next_update:
             self.next_update = now + 1.0 / MAX_UPDATES_PER_S
             self.update()
             self.publish(live)
+            if self.trainer.updates == self.pause_at:
+                self.sync_pause()
         return max(0.0, self.next_update - time.monotonic())
 
     # --- Output ---
@@ -106,18 +131,27 @@ class Learner:
         self.publish(self.folder / self.actor_file)
 
     def status(self):
+        if self.paused:
+            policy = "Policy still active" if self.trainer.updates >= MIN_UPDATES else "Residual still off"
+            return f"Learning paused at {self.trainer.updates} updates · {policy} · Data collection enabled"
+        if self.buffer.human_only and not self.ready():
+            return f"Waiting for human input · {self.buffer.total} eligible chunks · {self.trainer.updates} updates"
         if len(self.buffer) < self.buffer.min_transitions:
             if self.buffer.min_transitions == 1:
                 return f"Collecting data · waiting for {self.buffer.rows_after + 1} consecutive steps"
             return f"Collecting data · {len(self.buffer)} / {self.buffer.min_transitions} steps"
         if self.trainer.updates < MIN_UPDATES:
             return f"Training · residual starts at {MIN_UPDATES} updates · now {self.trainer.updates}"
-        return f"{'Training' if self.ready() else 'Paused (no new data)'} · {self.buffer.total} steps · {self.trainer.updates} updates"
+        return f"{'Training' if self.ready() else 'Paused (no new data)'} · {self.buffer.total} chunks · {self.trainer.updates} updates"
 
     def report(self):
         """One line per REPORT_EVERY_S for learner.jsonl."""
         record = {"t": time.monotonic(), "steps": self.buffer.total, "updates": self.trainer.updates,
                   "moved": float(np.mean(self.moved)) if self.moved else None}
+        record["paused"] = self.paused
+        if self.buffer.human_only:
+            record["eligible_chunks"] = self.buffer.total
+            record["steps"] = self.rows_read
         record.update({name: float(value) for name, value in self.metrics.items()})
         self.moved = []
         return record
@@ -141,6 +175,7 @@ def main():
     signal.signal(signal.SIGINT, request_stop)
     signal.signal(signal.SIGTERM, request_stop)
     live = live_file(args.session)
+    learner.sync_pause(initial=True)
     reported = saved = time.monotonic()
     with (args.session / "learner.jsonl").open("w", buffering=1) as log:
         try:
@@ -148,6 +183,7 @@ def main():
                 learner.read_new_steps()
                 if stopping:
                     break
+                learner.sync_pause()
                 wait = learner.train_once(live)
                 if wait > 0 and not stopping:
                     time.sleep(wait)

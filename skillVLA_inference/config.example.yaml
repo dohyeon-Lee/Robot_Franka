@@ -6,13 +6,19 @@ policy:
   record_video: true
   record_overlay_video: true
 
-# Models — choose vsa_5k or vsa_10k
+# Models — choose 5k or 10k for each model independently.
 paths:
   predictor_checkpoint: checkpoints/predictor_5k
   vsa_checkpoint: checkpoints/vsa_10k
 
   # Saved demo for offline testing and startup warmup
   sample_dataset: ../datasets/coffee_making_snu_2/success/lerobot
+
+# Skill transitions
+skill:
+  end_threshold: 0.80              # End probability (0–1). Higher delays transitions.
+  min_skill_steps: 5               # Earliest step to allow a transition
+  termination_consecutive_steps: 1 # Required consecutive detections
 
 # Live preview
 viewer:

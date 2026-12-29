@@ -1,4 +1,4 @@
-"""Cameras, GELLO alignment and following state. Only displays; never commands the robot."""
+"""Cameras, GELLO alignment and following state. Controls learning only, never commands the robot."""
 import argparse
 import json
 import math
@@ -13,7 +13,7 @@ from PIL import Image, ImageTk
 from wrist_image import HEIGHT, WIDTH, IMAGE_TOPIC, decode_wrist, policy_pixels
 
 REFRESH_MS = 50
-VIEWS = {"color": "Wrist camera · Color", "input": f"Policy input · RGB · {WIDTH} × {HEIGHT}"}
+VIEWS = {"color": "Wrist camera · Color", "input": f"Policy input · Center crop · RGB · {WIDTH} × {HEIGHT}"}
 FONT = "DejaVu Sans"
 BACKGROUND, TEXT, MUTED = "#f3f5f7", "#17212b", "#607080"
 NEUTRAL, GOOD, BAD = ("#e2e8ee", MUTED), ("#d3f9d8", "#2b8a3e"), ("#ffe3e3", "#c92a2a")
@@ -201,6 +201,9 @@ class Window:
         self.offset.pack(side="left", padx=16)
         self.exit_button = ttk.Button(footer, text="Exit", command=self.request_exit)
         self.exit_button.pack(side="right")
+        # Only the learner writes learning_state.json. Other modes have no button.
+        self.learning_button = ttk.Button(footer, command=self.toggle_learning)
+        self.pause_request = self.session / "pause_learning.request"
 
     # --- Inputs ---
 
@@ -210,6 +213,28 @@ class Window:
     def on_record(self, msg):
         if msg.data:
             self.record_pressed = time.monotonic()
+
+    def toggle_learning(self):
+        if self.pause_request.exists():
+            self.pause_request.unlink()
+        else:
+            self.pause_request.touch()
+        self.show_learning()
+
+    def show_learning(self):
+        state = read_json(self.session / "learning_state.json")
+        if not state:
+            return
+        if not self.learning_button.winfo_manager():
+            self.learning_button.pack(side="right", padx=12)
+        requested = self.pause_request.exists()
+        pending = requested != state["paused"]
+        if pending:
+            label = "Pausing..." if requested else "Resuming..."
+        else:
+            label = "Resume Learning" if requested else "Pause Learning"
+        exiting = self.phase in ("finalizing", "closed", "error") or (self.session / "ui_exit.request").exists()
+        self.learning_button.configure(text=label, state="disabled" if pending or exiting else "normal")
 
     def request_exit(self):
         if self.phase in ("closed", "error"):
@@ -236,6 +261,7 @@ class Window:
             self.exit_button.configure(state="normal", text="Exit")
 
         self.show_alignment(joint_alignment(flow, time.monotonic_ns()))
+        self.show_learning()
         self.show_record_button()
         self.show_offset()
         self.show_views()

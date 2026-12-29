@@ -3,6 +3,7 @@ import json
 from collections import OrderedDict
 from pathlib import Path
 import time
+import uuid
 
 import numpy as np
 
@@ -15,6 +16,8 @@ def node_class(module,cfg,backend,filter_enabled):
     class SkillNode(Base):
         def __init__(self):
             self.ack_id=0;self.executed_action=None;self.skill_status=[];self.last_skill=None
+            # Episode numbers restart at 1 on reconnect. Reset the warm server's queue too.
+            self._session_id = uuid.uuid4().hex
             self.viewer=None
             self._viewer_stamps={};self._viewer_calibration=OrderedDict()
             self._overlay_frames=[];self._overlay_pending={}
@@ -76,7 +79,7 @@ def node_class(module,cfg,backend,filter_enabled):
 
         def _get_current_observation(self):
             obs=super()._get_current_observation()
-            obs.update(rollout_id=str(self._episode_count),ack_id=self.ack_id,
+            obs.update(rollout_id=f'{self._session_id}:{self._episode_count}',ack_id=self.ack_id,
                        executed_action=self.executed_action)
             backend.context={'rollout':self._episode_count,'step':self._current_step,
                 'observation_monotonic_s':time.monotonic(),
@@ -180,8 +183,7 @@ def node_class(module,cfg,backend,filter_enabled):
 def run(cfg,backend,params,filter_enabled):
     from diagnostics import TraceBackend
     path=ROOT/'.cache/control_trace.jsonl'
-    # Keep only the latest run (plus one size-bounded rotation).
-    for old in (path,Path(str(path)+'.1')):old.unlink(missing_ok=True)
+    # Append a session marker on reconnect. TraceBackend bounds the log size.
     trace=TraceBackend(backend,path,cfg,filter_enabled)
     print('명령/시간 진단 기록: '+str(path),flush=True)
     try:return robot_bridge.run(cfg,trace,params,filter_enabled,factory=node_class)

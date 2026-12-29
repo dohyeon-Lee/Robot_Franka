@@ -80,6 +80,17 @@ class ObservationTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_TORCH, "torch, torchvision or cv2 is not installed here")
 class PolicyTests(unittest.TestCase):
+    def test_policy_pixels_keep_only_the_center_square(self):
+        from wrist_image import policy_pixels
+        # Four 360x360 quadrants should each occupy exactly 64x64 pixels.
+        bgr = np.zeros((720, 1280, 3), np.uint8)
+        colors = np.array([[[1, 2, 3], [40, 50, 60]],
+                           [[70, 80, 90], [200, 210, 220]]], np.uint8)
+        bgr[:, 280:1000] = colors.repeat(360, axis=0).repeat(360, axis=1)
+        expected = colors[:, :, ::-1].repeat(64, axis=0).repeat(64, axis=1)
+        np.testing.assert_array_equal(policy_pixels(bgr), expected)
+        np.testing.assert_array_equal(policy_pixels(bgr.transpose(1, 0, 2)), expected.transpose(1, 0, 2))
+
     def test_wrist_image_is_rgb_in_the_size_of_the_policy_input(self):
         import cv2
         from wrist_image import rgb_image

@@ -11,11 +11,12 @@ import socket
 import subprocess
 import sys
 import time
+import traceback
 import urllib.request
 
 import yaml
 
-from common import ROOT,PRIVATE_ROOT,load_config,replay_backend
+from common import SessionCleanupError,ROOT,PRIVATE_ROOT,load_config,replay_backend
 
 
 def model_environment():
@@ -69,18 +70,25 @@ def stop(child):
 
 
 def cleanup_runtime(backend,children):
+    clean = True
     # A second Ctrl+C or failed RPC close must not orphan the camera/server.
     previous=signal.signal(signal.SIGINT,signal.SIG_IGN)
     try:
         if backend is not None:
             try:backend.hold()
-            except Exception as exc:print('종료 시 자세 유지 실패: '+type(exc).__name__,flush=True)
+            except Exception as exc:
+                print(f'Hold unconfirmed ({type(exc).__name__}). Verify the robot is stationary.',flush=True)
             try:backend.close()
-            except Exception as exc:print('NUC 연결 정리 실패: '+type(exc).__name__,flush=True)
+            except Exception as exc:
+                clean = False
+                print('NUC connection cleanup failed: '+type(exc).__name__,flush=True)
         for child in reversed(children):
             try:stop(child)
-            except Exception as exc:print('하위 프로세스 정리 실패: '+type(exc).__name__,flush=True)
+            except Exception as exc:
+                clean = False
+                print('Child cleanup failed: '+type(exc).__name__,flush=True)
     finally:signal.signal(signal.SIGINT,previous)
+    return clean
 
 
 def ensure_port_available(port):
@@ -120,14 +128,74 @@ def write_parameters(cfg):
     return a,b
 
 
-def rollout(cfg,path,filter_enabled,*,checker=check,bridge_runner=None):
-    checker(cfg);children=[];backend=None
+def robot_attempt(module, cfg, filter_enabled, bridge_runner, observer_log):
+    from backend import OwnedBackend
+    backend = None
+    children = []
+    try:
+        backend = OwnedBackend(module.Backend, {'robot':cfg['robot'], 'replay':{'gripper_enabled':True}})
+        backend.validate_contract()
+        if cfg['robot']['home_on_start']:
+            backend.move_home(cfg['robot']['home_joints_rad'])
+        observer_params, policy_params = write_parameters(cfg)
+        children.append(subprocess.Popen(
+            [sys.executable, '-B', '-u', str(ROOT/'src/observer.py'), '--params', str(observer_params)],
+            stdin=subprocess.DEVNULL, stdout=observer_log, stderr=subprocess.STDOUT, start_new_session=True))
+        print('Model ready. Waiting for cameras and robot state.', flush=True)
+        bridge_runner(cfg, backend, policy_params, filter_enabled)
+    finally:
+        clean = cleanup_runtime(backend, children)
+        if not clean or any(child.poll() is None for child in children):
+            raise SessionCleanupError('Cleanup incomplete. Reconnection blocked.')
+
+
+def retry_sessions(attempt, server, url, log, enabled):
+    while True:
+        try:
+            return attempt()
+        except SessionCleanupError:
+            raise
+        except Exception as exc:
+            if not enabled or not sys.stdin.isatty() or server.poll() is not None:
+                raise
+            with log.open('a') as stream:
+                traceback.print_exc(file=stream)
+            detail = str(exc)
+            if 'StatusCode.UNAVAILABLE' in detail or 'failed to connect to all addresses' in detail:
+                detail = 'Polymetis unavailable. Check Franka Desk and the NUC controller log.'
+            else:
+                detail = next((s for s in detail.splitlines() if s.strip()), '')[:250]
+            print(f'Robot session stopped ({type(exc).__name__}): {detail}\nLog: {log}', flush=True)
+        # Never retry a command or continue an interrupted rollout.
+        print('Model kept loaded. Verify standstill, resolve the fault and check HOME and gripper clearance.',flush=True)
+        while True:
+            try:
+                answer = input('HOME = reconnect, run preflight, move HOME and open gripper | q = exit: ').strip()
+            except EOFError:
+                return
+            if answer.lower() == 'q':
+                return
+            if answer == 'HOME':
+                break
+        if server.poll() is not None:
+            raise RuntimeError('Model server exited. Restart the launcher.')
+        with urllib.request.urlopen(url, timeout=2) as response:
+            if response.status != 200:
+                raise RuntimeError('Model server not ready. Reconnection blocked.')
+
+
+def rollout(cfg,path,filter_enabled,*,checker=check,bridge_runner=None,allow_retry=False):
+    checker(cfg)
+    if bridge_runner is None:
+        from bridge import run as bridge_runner
+    module = replay_backend()
+    children = []
     with ExitStack() as stack:
         for name in ('collect_data.lock','cam_cali.lock'):
             handle=stack.enter_context((PRIVATE_ROOT/'.cache'/name).open('a'))
             try:fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:raise RuntimeError('수집/보정/replay가 실행 중입니다. 먼저 종료하세요.')
-        module=replay_backend();module.ensure_no_ros_controller()
+        module.ensure_no_ros_controller()
         ensure_port_available(cfg['policy']['server_port'])
         cache=Path(cfg.get('_project_root',ROOT))/'.cache';cache.mkdir(exist_ok=True)
         server_log=stack.enter_context((cache/'server.log').open('w'))
@@ -146,23 +214,18 @@ def rollout(cfg,path,filter_enabled,*,checker=check,bridge_runner=None):
                 except (OSError,TimeoutError):pass
                 if time.monotonic()>deadline:raise RuntimeError('정책 서버 준비 시간 초과.')
                 time.sleep(.5)
-            # Reuse the exact replay backend; no recorded-path monitor applies
-            # to a policy that is generating new actions from live observations.
-            from backend import OwnedBackend
-            backend=OwnedBackend(module.Backend,{'robot':cfg['robot'],'replay':{'gripper_enabled':True}})
-            backend.validate_contract()
-            if cfg['robot']['home_on_start']:backend.move_home(cfg['robot']['home_joints_rad'])
-            observer_params,policy_params=write_parameters(cfg)
-            children.append(subprocess.Popen([sys.executable,'-B','-u',str(ROOT/'src/observer.py'),
-                '--params',str(observer_params)],stdin=subprocess.DEVNULL,stdout=observer_log,
-                stderr=subprocess.STDOUT,start_new_session=True))
-            print('모델 준비 완료. 카메라 연결 후 기존 대화형 평가가 시작됩니다. Enter로 rollout 시작.',flush=True)
-            if bridge_runner is None:
-                from bridge import run
-                bridge_runner=run
-            bridge_runner(cfg,backend,policy_params,filter_enabled)
+            first = True
+            def attempt():
+                nonlocal first
+                if not first:
+                    module.ensure_no_ros_controller()
+                first = False
+                robot_attempt(module, cfg, filter_enabled, bridge_runner, observer_log)
+
+            retry_sessions(attempt, child, url, cache/'session_errors.log',
+                           allow_retry and cfg['robot']['home_on_start'])
         finally:
-            cleanup_runtime(backend,children)
+            cleanup_runtime(None, children)
 
 
 def main():

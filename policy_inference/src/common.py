@@ -63,3 +63,7 @@ def existing_module(name,path):
 
 def replay_backend():
     return existing_module('dohyeon_replay_backend',PRIVATE_ROOT/'convert_data/replay/src/main.py')
+
+
+class SessionCleanupError(RuntimeError):
+    """A previous session may still own resources. Do not reconnect."""

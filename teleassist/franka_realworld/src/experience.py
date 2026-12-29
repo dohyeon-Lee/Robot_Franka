@@ -6,23 +6,25 @@ import yaml
 
 from observation import FIELDS, STATE_SIZE, action_space, model_tag, state_size
 
-ACTOR_FILE = f"actor_diffusion_state{STATE_SIZE}.pt"
-CHECKPOINT_FILE = f"learner_diffusion_state{STATE_SIZE}.pt"
+ACTOR_FILE = f"actor_diffusion_crop_state{STATE_SIZE}.pt"
+CHECKPOINT_FILE = f"learner_diffusion_crop_state{STATE_SIZE}.pt"
 ROW = np.dtype([
     ("step", np.float32),                      # A jump means that the steps are not consecutive
     ("state", np.float32, STATE_SIZE),
     *((name, np.float32, FIELDS[name]) for name in ("human", "residual", "noise", "total")),
     *((name, np.float32) for name in ("pull", "closed", "changed_by")),
 ])
-FILE_NAME = f"experience_rgb_state{STATE_SIZE}.f32"    # Rows of another policy input are never mixed in
+FILE_NAME = f"experience_rgb_crop_state{STATE_SIZE}.f32"    # Rows of another policy input are never mixed in
 
 
 def filenames(config):
-    """Keep existing EEF paths and give each new action space a separate namespace."""
+    """Separate center-cropped runs from full-frame runs for every action space."""
     space = model_tag(config)
     if space == "eef":
-        return FILE_NAME, ACTOR_FILE, CHECKPOINT_FILE
-    return (f"experience_rgb_{space}.f32", f"actor_diffusion_{space}.pt", f"learner_diffusion_{space}.pt")
+        space = f"state{STATE_SIZE}"
+    if config and config.get("learning", {}).get("human_only"):
+        space = "step_mask_" + space
+    return (f"experience_rgb_crop_{space}.f32", f"actor_diffusion_crop_{space}.pt", f"learner_diffusion_crop_{space}.pt")
 
 
 def row_type(config):

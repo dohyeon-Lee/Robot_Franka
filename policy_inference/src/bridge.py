@@ -7,7 +7,7 @@ import time
 
 import numpy as np
 
-from common import PRIVATE_ROOT,ROOT,existing_module
+from common import SessionCleanupError,PRIVATE_ROOT,ROOT,existing_module
 
 
 def node_class(module,cfg,backend,filter_enabled):
@@ -168,6 +168,8 @@ def run(cfg,backend,params,filter_enabled,*,factory=node_class):
     import rclpy
     rclpy.init(args=['--ros-args','--params-file',str(params)])
     node=None;finished=threading.Event()
+    thread = None
+    failures = []
     try:
         node=factory(module,cfg,backend,filter_enabled)()
         deadline=time.monotonic()+45
@@ -177,15 +179,36 @@ def run(cfg,backend,params,filter_enabled,*,factory=node_class):
         def interact():
             try:repeat_eval(module,node,finished)
             except (EOFError,KeyboardInterrupt):pass
-            except Exception as exc:print('추론 실행 오류: '+str(exc),flush=True)
+            except Exception as exc:failures.append(exc)
             finally:finished.set()
         thread=threading.Thread(target=interact,daemon=True);thread.start()
         while rclpy.ok() and not finished.is_set():rclpy.spin_once(node,timeout_sec=.1)
+        if failures:
+            raise failures[0]
     except KeyboardInterrupt:pass
     finally:
         finished.set()
-        if node is not None:
-            node._stop_event.set()
-            try:node._stop_inference()
-            finally:node.destroy_node()
-        if rclpy.ok():rclpy.shutdown()
+        try:
+            if node is not None:
+                node._stop_event.set()
+                if thread is not None:
+                    thread.join(timeout=5)
+                try:
+                    # An RPC error in hold must not mask the original failure.
+                    if not failures:
+                        node._stop_inference()
+                finally:
+                    worker = getattr(node, '_inference_thread', None)
+                    if worker is not None:
+                        worker.join(timeout=5)
+                    if any(t and t.is_alive() for t in (thread, worker)):
+                        raise SessionCleanupError('Previous session thread still running. Retry blocked.')
+                    try:
+                        ws = getattr(getattr(node, '_policy', None), '_ws', None)
+                        if ws is not None:
+                            ws.close()
+                    finally:
+                        node.destroy_node()
+        finally:
+            if rclpy.ok():
+                rclpy.shutdown()

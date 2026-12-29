@@ -69,15 +69,20 @@ class Denoiser(nn.Module):
         x = self.input(torch.cat([noisy.flatten(1), observation, level], -1))
         return self.output(F.silu(self.blocks(x))).unflatten(-1, self.shape)
 
-    def loss(self, observation, actions):
+    def loss(self, observation, actions, human_mask=None):
         """Error of the predicted noise, and the actions that this prediction amounts to"""
         level = torch.randint(LEVELS, (len(actions),), device=actions.device)
         noise, kept = torch.randn_like(actions), self.kept[level, None, None]
         noisy = kept.sqrt() * actions + (1 - kept).sqrt() * noise
         predicted = self(observation, noisy, level)
         clean = ((noisy - (1 - kept).sqrt() * predicted) / kept.sqrt()).clamp(-1, 1)
-        # Summed over the chunk, as in the paper
-        return F.mse_loss(predicted, noise) * math.prod(self.shape), clean.detach()
+        # Keep the original summed-chunk scale when all steps are active.
+        if human_mask is None:
+            loss = F.mse_loss(predicted, noise) * math.prod(self.shape)
+        else:
+            per_step = (predicted - noise).square().sum(dim=-1)
+            loss = (per_step * human_mask).sum() * HORIZON / human_mask.sum().clamp_min(1)
+        return loss, clean.detach()
 
     @torch.no_grad()
     def sample(self, observation, count=CANDIDATES):

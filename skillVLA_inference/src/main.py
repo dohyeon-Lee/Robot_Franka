@@ -55,7 +55,7 @@ def main():
                     if fps not in (15, 30, 60):
                         raise ValueError('Unsupported HD720 camera FPS')
                     os.environ['FRANKA_ZED_CAPTURE_FPS'] = str(fps)
-                    robot_launcher.rollout(cfg,path,args.filter,checker=check,bridge_runner=run)
+                    robot_launcher.rollout(cfg,path,args.filter,checker=check,bridge_runner=run,allow_retry=True)
         return 0
     except KeyboardInterrupt:print('\nSkillVLA 실행 중단.');return 130
     except Exception as exc:
