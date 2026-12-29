@@ -11,9 +11,11 @@ from contracts import validate_stats
 
 def processor_stats(folder,name,registry):
     steps=json.loads((folder/name).read_text())['steps']
-    step=next((s for s in steps if s.get('registry_name')==registry),None)
-    if step is None or not step.get('state_file'):raise ValueError('필수 processor 통계가 없습니다: '+registry)
-    return load_file(folder/step['state_file'])
+    allowed = (registry,) if isinstance(registry, str) else registry
+    matches = [s for s in steps if s.get('registry_name') in allowed]
+    if len(matches) != 1 or not matches[0].get('state_file'):
+        raise ValueError(f'Expected exactly one saved processor for {allowed} in {folder}')
+    return load_file(folder / matches[0]['state_file'])
 
 
 def check(cfg,*,require_weights=True):
@@ -35,7 +37,10 @@ def check(cfg,*,require_weights=True):
         report=validate_stats(saved,'droid/'+dataset.split('/')[-1],allow_recomputed_quantiles=True)
         report['training_dataset']=dataset
         if report['action_space']!='joint_velocity':raise ValueError('이 SkillVLA 실행기는 DROID joint_velocity용입니다.')
-        registry='skill_expert_normalizer_processor_step' if role=='vsa' else 'normalizer_processor'
+        # New DROID Predictor exports use the same normalizer class as VSA.
+        registry = ('skill_expert_normalizer_processor_step',)
+        if role == 'predictor':
+            registry += ('normalizer_processor',)
         pre=processor_stats(folder,'policy_preprocessor.json',registry)
         for key,value in saved.items():
             if key.startswith(('action.','observation.state.')) and (key not in pre or not np.array_equal(value,pre[key])):

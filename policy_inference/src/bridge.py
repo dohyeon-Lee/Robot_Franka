@@ -148,6 +148,8 @@ def repeat_eval(module,node,finished):
         if thread is not None and thread.is_alive():
             raise RuntimeError('추론 스레드가 아직 종료되지 않아 다음 HOME 복귀를 중단합니다.')
         if finished.is_set():return
+        if getattr(node, '_last_episode_error', None):
+            raise RuntimeError(f'Rollout failed. Automatic HOME blocked: {node._last_episode_error}')
         while True:
             answer=prompt_line('Was this rollout successful? [y/N] (Enter: 실패) ',finished).lower()
             if answer in ('y','yes','s','success'):success=True;break

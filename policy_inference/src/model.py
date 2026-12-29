@@ -105,12 +105,25 @@ def dataset_observation(cfg):
     import av
     import pyarrow.parquet as pq
     root=Path(cfg['paths']['sample_dataset']);info=json.loads((root/'meta/info.json').read_text())
-    row=pq.read_table(next(iter(sorted((root/'data').rglob('*.parquet')))),
-                      columns=['observation.state'],use_threads=False).slice(0,1).to_pylist()[0]
-    state=np.asarray(row['observation.state'],np.float32)
+    # Raw DROID stores a padded state, with gripper position in a separate field.
+    # Converted training data already has the seven joints and gripper in order.
+    features = info['features']
+    raw = features['observation.state']['shape'] == [24]
+    columns = ['observation.joint_positions', 'observation.gripper_position'] if raw else ['observation.state']
+    row = pq.read_table(sorted((root/'data').rglob('*.parquet'))[0],
+                        columns=columns, use_threads=False).slice(0, 1).to_pylist()[0]
+    if raw:
+        joints = np.asarray(row[columns[0]], np.float32)[:7]
+        grip = np.asarray(row[columns[1]], np.float32).reshape(-1)
+        state = np.concatenate((joints, grip))
+    else:
+        state = np.asarray(row['observation.state'], np.float32)
+    if state.shape != (8,) or not np.isfinite(state).all():
+        raise ValueError('Expected seven joint positions and one gripper position.')
     result={'observation/joint_position':state[:7], 'observation/gripper_position':state[7:8],
             'prompt':cfg['policy']['instruction']}
-    for key,field in [('image','observation/exterior_image_1_left'),('wrist_image','observation/wrist_image_left')]:
+    cameras = ('side_view_1_left', 'wrist_left') if raw else ('image', 'wrist_image')
+    for key, field in zip(cameras, ('observation/exterior_image_1_left', 'observation/wrist_image_left')):
         path=root/info['video_path'].format(video_key='observation.images.'+key,chunk_index=0,file_index=0)
         with av.open(str(path)) as video:result[field]=next(video.decode(video=0)).to_ndarray(format='rgb24')
     return result

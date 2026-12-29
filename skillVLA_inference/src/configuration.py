@@ -1,7 +1,10 @@
 """SkillVLA settings plus the existing Dohyeon robot-runtime configuration."""
 from pathlib import Path
 import math
+import os
 import sys
+
+import yaml
 
 ROOT=Path(__file__).resolve().parents[1]
 ROBOT_SRC=ROOT.parent/'policy_inference/src'
@@ -11,7 +14,14 @@ from common import load_config as robot_config
 
 
 def load_config(path):
-    cfg=robot_config(path)
+    defaults = yaml.safe_load((ROOT / 'src/defaults.yaml').read_text())
+    cfg = robot_config(path, defaults=defaults)
+    step = os.environ.get('SKILLVLA_VSA_STEP')
+    if step:
+        checkpoints = {'5000': 'vsa_5k', '10000': 'vsa_10k'}
+        if step not in checkpoints:
+            raise ValueError('Invalid SKILLVLA_VSA_STEP')
+        cfg['paths']['vsa_checkpoint'] = cfg['paths']['checkpoint'] = str(ROOT/'checkpoints'/checkpoints[step])
     cfg['_project_root']=str(ROOT)
     cfg['_policy_label']=Path(cfg['paths']['predictor_checkpoint']).name+'__'+Path(cfg['paths']['vsa_checkpoint']).name
     cfg['paths']['policy_worker']=str(ROOT/'src/worker.py')

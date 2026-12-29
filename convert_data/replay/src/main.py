@@ -67,23 +67,22 @@ def ensure_no_ros_controller():
 
 class Backend:
     def __init__(self,cfg):
-        import zerorpc
         sys.path.insert(0,str(PRIVATE_ROOT))
         from cam_cali.src.runtime import RobotConnection
         robot=cfg['robot']
-        client=zerorpc.Client(timeout=robot['rpc_timeout_s'],heartbeat=10)
-        client.connect(robot['nuc_endpoint'])
+        # Let RobotConnection perform the hardware preflight, including after recovery.
         self.robot=RobotConnection({'runtime':{'nuc_endpoint':robot['nuc_endpoint'],
+            'rpc_timeout_s':robot['rpc_timeout_s'], 'heartbeat_s':10,
             'initialize_controller_if_needed':robot['initialize_if_fresh']},
             'motion':{'home_joints_rad':robot['home_joints_rad'],
                       'home_joint_tolerance_rad':robot['arrival_tolerance_rad']},
-            'max_frame_age_s':robot['state_max_age_s']},allow_initialize=True,client=client)
-        self.client=client;self.cfg=cfg;self.motion_started=False
+            'max_frame_age_s':robot['state_max_age_s']},allow_initialize=True)
+        self.client=self.robot.client;self.cfg=cfg;self.motion_started=False
 
     def validate_contract(self):
         methods=set(self.client._zerorpc_list())
         if not {'update_command','create_action_dict','get_joint_smoothing_status'}.issubset(methods):
-            raise RuntimeError('NUC에서 개인용 ~/dohyeon/start_server.sh를 실행하세요.')
+            raise RuntimeError('Check the NUC server in ~/franka_nuc.')
         state,_=self.robot.state()
         # create_action_dict only calculates a command; it does not move motors.
         probe=[2.,-1.,.5,0.,0.,0.,0.,.37]
@@ -100,6 +99,9 @@ class Backend:
         return state
 
     def move_to(self,target):
+        if np.array_equal(target, self.cfg['robot']['home_joints_rad']):
+            from cam_cali.src.runtime import check_home
+            check_home(self.robot.config)
         self.motion_started=True
         self.client.update_joints(list(target),False,True,None,timeout=30)
         self.wait_settled(target)

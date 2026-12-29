@@ -19,10 +19,19 @@ def hf_settings(path):
     return settings
 
 
-def load_config(path):
+def load_config(path, *, defaults=None):
     path=Path(path).resolve()
     try:cfg=yaml.safe_load(path.read_text())
     except yaml.YAMLError:raise ValueError('config.yaml 형식을 확인하세요.') from None
+    if defaults is not None:
+        def merge(base, overrides):
+            if not isinstance(overrides, dict):
+                raise ValueError('Expected a YAML mapping in config.yaml')
+            result = base.copy()
+            for key, value in overrides.items():
+                result[key] = merge(base[key], value) if isinstance(base.get(key), dict) else value
+            return result
+        cfg = merge(defaults, cfg)
     if cfg.get('hf_config'):cfg['hf']=hf_settings(path.parent/cfg['hf_config'])
     if 'checkpoint' not in cfg['paths'] and 'vsa_checkpoint' in cfg['paths']:
         cfg['paths']['checkpoint']=cfg['paths']['vsa_checkpoint']

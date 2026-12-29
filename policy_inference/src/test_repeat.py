@@ -30,6 +30,14 @@ class RepeatTests(unittest.TestCase):
         self.assertEqual(sum('start evaluation' in p for p in prompts),3)
         self.assertEqual(len(prompts),6)
 
+    def test_failed_rollout_blocks_auto_home(self):
+        node,module,finished=self.fixture()
+        node._last_episode_error='Camera stopped'
+        with patch('bridge.prompt_line',side_effect=['','']):
+            with self.assertRaisesRegex(RuntimeError,'Automatic HOME blocked'):
+                repeat_eval(module,node,finished)
+        node.request_home.assert_not_called()
+
     def test_stopped_controller_prevents_automatic_home(self):
         node,module,finished=self.fixture()
         node.backend.state.side_effect=RuntimeError('controller stopped')

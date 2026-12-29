@@ -9,7 +9,7 @@ cd ~/dohyeon/Robot_Franka/skillVLA_inference
 ./run.sh --filter            # 실제 NUC/HOME/카메라 연결 후 Enter로 평가 시작
 ```
 
-NUC의 개인용 `~/dohyeon/start_server.sh`를 켜둡니다. 수집·보정·replay·다른 추론은 종료합니다.
+NUC의 개인용 `~/franka_nuc/start_server.sh`를 켜둡니다. 수집·보정·replay·다른 추론은 종료합니다.
 실행 시 HOME 도착 후 그리퍼를 엽니다. 언어 지시문은 처음 한 번만 확인합니다.
 Enter로 현재 rollout 중단, 결과에서 Enter는 실패·y는 성공입니다.
 같은 지시문으로 자동 HOME 복귀/그리퍼 열기 후 다음 시작 Enter를 기다립니다.
@@ -76,7 +76,7 @@ VSA와 Predictor 각각의 저장된 정규화 좌표계를 그대로 로딩하�
 
 ## 움직임 크기 진단
 
-`diagnose`는 `paths.sample_dataset`의 `diagnostics.sample_frames`와 같은 입력으로
+`diagnose`는 `paths.sample_dataset`에서 기본 0, 30, 90, 180번 프레임을 사용해
 두 모델의 정규화 전후 액션과 DROID 목표 변화량을 비교합니다.
 pi05 모델은 `paths.pi05_config`에서 선택한 모델입니다. 각각 자기 체크포인트의
 정규화를 유지하며, 결과는 `.cache/model_comparison.json`에 저장합니다.
@@ -92,10 +92,19 @@ pi05 모델은 `paths.pi05_config`에서 선택한 모델입니다. 각각 자�
 
 `src/`, `config.yaml`, `run.sh`, `download_checkpoint/`, `checkpoints/`, `success_video/`를 사용합니다.
 임시 다운로드·tokenizer·최근 실행 로그는 `.cache/`에 둡니다. 로그는 매번 덮어씁니다.
-모델은 기존 개인 Python 3.12 `envs/dohyeon_pi05`, ROS/NUC는 기존 `dohyeon_droid` 환경을 사용합니다.
+모델은 기존 개인 Python 3.12 `envs/dohyeon_pi05`, ROS/NUC는 `../activate.sh`의 `robot_ws` 환경을 사용합니다.
 새로운 전역 Conda 환경이나 다른 사용자의 소스는 수정하지 않습니다.
 
-추가 체크포인트: `checkpoints/skillvla_vsa_ft010000/`,
-`checkpoints/skillvla_predictor_ft020000/`. 다운로드 목록은
-`download_checkpoint/config.yaml`, 실제 평가 대상은 메인 `config.yaml`의
-`paths.vsa_checkpoint` / `paths.predictor_checkpoint`에서 각각 선택합니다.
+## SNU coffee checkpoints
+
+The local configuration pairs Predictor 5k with VSA 10k. To compare both versions without connecting to the robot, run these commands from `skillVLA_inference/`.
+
+```bash
+./run.sh check
+./run.sh smoke
+./run.sh smoke --vsa-step 5000
+```
+
+The step override applies to one invocation. It selects `checkpoints/vsa_5k` or `checkpoints/vsa_10k`. The predictor stays fixed. Each smoke test reads a saved observation and replaces `.cache/smoke.json`.
+
+**Live operation** — Running `./run.sh --filter` requests HOME and opens the gripper before the first rollout prompt. Check the workspace, payload and gripper clearance before starting.

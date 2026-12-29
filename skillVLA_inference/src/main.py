@@ -4,6 +4,7 @@ from contextlib import ExitStack
 import fcntl
 from pathlib import Path
 import re
+import os
 import subprocess
 import sys
 
@@ -15,7 +16,10 @@ from setup_runtime import copy_tokenizer,environment
 def main():
     p=argparse.ArgumentParser();p.add_argument('command',nargs='?',choices=['setup','download','check','smoke','diagnose','run'],default='run')
     p.add_argument('--config',type=Path,default=ROOT/'config.yaml');p.add_argument('--filter',action='store_true')
+    p.add_argument('--vsa-step', type=int, choices=(5000, 10000), help='Override VSA for this run only')
     args=p.parse_args();path=args.config.resolve()
+    if args.vsa_step:
+        os.environ['SKILLVLA_VSA_STEP'] = str(args.vsa_step)
     try:
         cfg=load_config(path);cache=ROOT/'.cache';cache.mkdir(exist_ok=True)
         with (cache/'launcher.lock').open('a') as lock:
@@ -43,6 +47,14 @@ def main():
                             env=robot_launcher.model_environment(),check=True)
                 else:
                     from robot_bridge import run
+                    # Verify the ROS-side transport before any HOME request.
+                    from openpi_client import websocket_client_policy
+                    import yaml
+                    camera = yaml.safe_load((ROOT.parent/'collect_data/config.yaml').read_text())
+                    fps = camera['pipeline']['camera_fps']
+                    if fps not in (15, 30, 60):
+                        raise ValueError('Unsupported HD720 camera FPS')
+                    os.environ['FRANKA_ZED_CAPTURE_FPS'] = str(fps)
                     robot_launcher.rollout(cfg,path,args.filter,checker=check,bridge_runner=run)
         return 0
     except KeyboardInterrupt:print('\nSkillVLA 실행 중단.');return 130

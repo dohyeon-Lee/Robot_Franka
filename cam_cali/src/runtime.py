@@ -29,7 +29,8 @@ class RobotConnection:
             if allow_initialize:
                 check_home(config)
             import zerorpc
-            client = zerorpc.Client(timeout=3, heartbeat=20)
+            client = zerorpc.Client(timeout=config['runtime'].get('rpc_timeout_s', 3),
+                                    heartbeat=config['runtime'].get('heartbeat_s', 20))
             client.connect(config['runtime']['nuc_endpoint'])
         self.client = client
         self.config = config

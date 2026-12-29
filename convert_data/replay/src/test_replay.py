@@ -20,7 +20,7 @@ class ReplayTests(unittest.TestCase):
                 self.assertEqual(cfg['replay']['startup_transition']['duration_s'],2.)
 
     def test_normalization_matches_installed_official_droid_methods(self):
-        path=Path('/home/rllab2/dohyeon/Robot_Franka/droid/droid/robot_ik/robot_ik_solver.py')
+        path=ROOT.parents[1]/'droid/droid/robot_ik/robot_ik_solver.py'
         cls=next(n for n in ast.parse(path.read_text()).body if isinstance(n,ast.ClassDef))
         methods=[n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name in
                  ('joint_velocity_to_delta','joint_delta_to_velocity')]
@@ -153,7 +153,9 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(len(sent),1)
 
     def test_actual_dataset_preserves_two_fields_and_source_gaps(self):
-        root=Path('/home/rllab2/dohyeon/Robot_Franka/convert_data/data/coffee_making_v2_noops')
+        root=ROOT.parent/'data/coffee_making_v2_noops'
+        if not root.is_dir():
+            self.skipTest('Legacy coffee_making_v2_noops fixture unavailable')
         output=load_episode(root,0,'output');source=load_episode(root,0,'source')
         self.assertEqual(output['length'],918)
         self.assertGreater(output['rescaled_frames'],0)

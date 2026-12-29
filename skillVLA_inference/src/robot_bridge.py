@@ -96,7 +96,12 @@ def node_class(module,cfg,backend,filter_enabled):
             infer=self._policy.infer
             def tracked(obs):
                 started=time.monotonic()
-                result=infer(obs);status=result.get('skill_status',{})
+                try:
+                    result = infer(obs)
+                except Exception as exc:
+                    self._last_episode_error = f'Inference failed: {exc}'
+                    raise
+                status=result.get('skill_status',{})
                 backend.context.update(inference_roundtrip_ms=(time.monotonic()-started)*1000,
                     policy_timing=result.get('policy_timing'),skill=status,
                     model_diagnostics=result.get('diagnostics'),raw_policy_action=result['actions'][0])
