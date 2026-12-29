@@ -4,13 +4,13 @@ control_hz: 15.0          # residual 적용·기록 주기. Franka 노드의 con
 action_space: eef         # eef (기존 7D), joint (관절 8D), xyz (이동과 그리퍼 4D)
 
 residual:                 # 누적 거리에는 한도가 없음
-  max_step_mm: 5.0        # 한 step에 움직일 수 있는 최대 거리
-  max_step_deg: 1.0       # 한 step에 돌 수 있는 최대 각도
-  max_joint_step_deg: 0.4 # joint 모드에서 관절 보정 7축 벡터의 최대 길이 (도/step)
+  max_step_mm: 5.0        # eef/xyz 전용 이동 한도 (mm/step)
+  max_step_deg: 1.0       # eef/xyz 전용 회전 한도 (도/step)
+  max_joint_step_deg: 1 # joint 각 축의 보정량과 직전 보정량 대비 변화 한도 (도/step). 누적 오프셋 제한 없음
   # 고정 XYZ 범위는 사용하지 않음. 테이블과의 거리는 자동으로 검사하지 않음.
 
 policy:                   # ./run.sh policy, learn 에서 사용
-  joint_noise_deg: 0.6    # learn + joint 초기 500회 미만에 실제 로봇에 적용. 축별 목표 표준편차(도), 0이면 끔
+  joint_noise_deg: 0.0    # learn + joint 초기 300회 미만에 실제 로봇에 적용. 축별 목표 표준편차(도), 0이면 끔
   noise_hold_steps: [3, 8]  # 원점 주변의 새 목표점까지 이동할 step 수 (양 끝 포함)
   noise_mm: 0             # 탐색 노이즈로 흔드는 거리(축마다 표준편차). 회전은 1 mm마다 0.4도. 0이면 끔
 
@@ -20,9 +20,10 @@ steering:                 # 사람이 한 step에 이보다 크게 움직이면 
 
 learning:
   pause_at_updates: 800     # 누적 업데이트가 이 값에 도달하면 학습만 일시 정지 (0이면 자동 정지 끔)
-  human_only: true          # 5 step 중 사람이 팔 또는 그리퍼를 조작한 step에만 diffusion loss 적용
+  human_only: true          # 각 정답의 팔 보정 구간 또는 그리퍼 정답 시점에 개입한 경우만 loss 적용
   name: cup_human5to7_diffusion_crop   # 같은 이름이면 이어서 학습, 새 이름이면 처음부터
-  # 정답 = 그 step의 residual + 사람이 그것을 보고 고친 동작. 아래 둘은 한 학습 안에서 고정이라 바꾸면 이름도 바꿈
+  # joint는 같은 step의 사람 동작 + 적용 보정(탐색 제외), 그리퍼도 같은 step. correction_steps는 [0, 0]으로 고정.
+  # eef와 xyz 정답 = 그 step의 residual + 사람이 그것을 보고 고친 동작. 아래 둘은 한 학습 안에서 고정이라 바꾸면 이름도 바꿈
   correction_steps: [5, 7]   # residual을 적용한 뒤 몇~몇 step의 사람 동작을 고친 것으로 볼지. ./run.sh delay로 측정
   present_first: false       # true면 처음 1000 step은 그 순간의 동작을 배우고, 새 데이터가 1000 step 모이면 그것만 씀. sim에서는 noise_mm: 2와 같이 써야 좋았음
   folder: outputs

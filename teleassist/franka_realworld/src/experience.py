@@ -23,7 +23,7 @@ def filenames(config):
     if space == "eef":
         space = f"state{STATE_SIZE}"
     if config and config.get("learning", {}).get("human_only"):
-        space = "step_mask_" + space
+        space = "correction_mask_" + space
     return (f"experience_rgb_crop_{space}.f32", f"actor_diffusion_crop_{space}.pt", f"learner_diffusion_crop_{space}.pt")
 
 

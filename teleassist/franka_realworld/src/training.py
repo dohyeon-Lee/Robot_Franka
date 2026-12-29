@@ -4,15 +4,22 @@ What is imitated is ours: what the residual did and what the human then correcte
 """
 import torch
 
+from observation import action_space
 from policy import build_model
 
 LEARNING_RATE = 3e-4
 MICRO_BATCH = 240    # The gradient of a batch is added up over parts of this size, to fit one GPU
 
 
+def limit_training_targets(wanted, space):
+    """Joint labels are z-scores; only Cartesian modes use bounded fractions."""
+    return wanted if space == "joint" else wanted.clamp(-1, 1)
+
+
 class Trainer:
     def __init__(self, device, config=None):
         torch.backends.cudnn.benchmark = True    # Every batch has the same image size
+        self.space = action_space(config)
         self.encoder, self.actor, self.flat = build_model(device, config)
         self.optimizer = torch.optim.AdamW([
             {"params": self.encoder.parameters(), "weight_decay": 0.0},
@@ -31,7 +38,7 @@ class Trainer:
             share = len(part["wanted"]) / size
             feature = self.encoder(part["rgb"], jitter=True)
             observation = torch.cat([feature, part["state"]], -1)
-            actions = part["wanted"].clamp(-1, 1)
+            actions = limit_training_targets(part["wanted"], self.space)
             if mask is None:
                 loss, action = self.actor.loss(observation, actions)
             else:

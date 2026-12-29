@@ -95,13 +95,13 @@ def action_space(config):
 
 
 def state_size(config):
-    return 8 + HISTORY * 8 if action_space(config) == "joint" else STATE_SIZE
+    return FIELDS["joints"] if action_space(config) == "joint" else STATE_SIZE
 
 
 def model_tag(config):
-    """Namespace for datasets and models. Old joint files contain 135-D states."""
+    """Namespace for datasets and models. Separate joint files by input size and target normalization."""
     space = action_space(config)
-    return f"joint_state{state_size(config)}" if space == "joint" else space
+    return f"joint_state{state_size(config)}_axis_same_step_zscore" if space == "joint" else space
 
 
 def motion_scale(config):
@@ -120,22 +120,8 @@ JOINT_FIELDS = {**FIELDS, "joint_human": 7, "joint_residual": 7, "joint_total": 
                 "joint_noise": 7, "joint_offset": 7, "sent_offset": 7}
 
 
-class JointHistory:
-    """Current measured joints and opening, then eight target deltas and grip commands, newest first."""
-    def __init__(self, scale):
-        self.scale = scale
-        self.actions = deque(maxlen=HISTORY)
-        self.previous_step = None
-
-    def add(self, observation):
-        step = int(observation["step"][0])
-        q = observation["joints"][:7]
-        opened = 1.0 - observation["joints"][7]
-        grip = 2.0 * observation["closed"] - 1.0
-        delta = observation["joint_total"] / self.scale
-        if self.previous_step is None or step != self.previous_step + 1:
-            delta = np.zeros(7)
-            self.actions.extend([np.append(delta, grip)] * HISTORY)
-        self.previous_step = step
-        self.actions.appendleft(np.append(delta, grip))
-        return np.concatenate([q, [opened], *self.actions]).astype(np.float32)
+def joint_state(observation):
+    """Current measured joint angles and gripper opening only, independent of commands."""
+    state = np.array(observation["joints"], dtype=np.float32, copy=True)
+    state[7] = 1.0 - observation["joints"][7]
+    return state

@@ -71,7 +71,7 @@ class Backend:
         from cam_cali.src.runtime import RobotConnection
         robot=cfg['robot']
         # Let RobotConnection perform the hardware preflight, including after recovery.
-        self.robot=RobotConnection({'runtime':{'nuc_endpoint':robot['nuc_endpoint'],
+        self.robot=RobotConnection({'_recover_j4': cfg.get('_recover_j4', False), 'runtime':{'nuc_endpoint':robot['nuc_endpoint'],
             'rpc_timeout_s':robot['rpc_timeout_s'], 'heartbeat_s':10,
             'initialize_controller_if_needed':robot['initialize_if_fresh']},
             'motion':{'home_joints_rad':robot['home_joints_rad'],
@@ -101,7 +101,11 @@ class Backend:
     def move_to(self,target):
         if np.array_equal(target, self.cfg['robot']['home_joints_rad']):
             from cam_cali.src.runtime import check_home
-            check_home(self.robot.config)
+            try:
+                check_home(self.robot.config)
+            finally:
+                # Consume the operator's recovery request before dispatch.
+                self.robot.config.pop('_recover_j4', None)
         self.motion_started=True
         self.client.update_joints(list(target),False,True,None,timeout=30)
         self.wait_settled(target)

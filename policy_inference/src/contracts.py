@@ -1,4 +1,5 @@
 """Check the saved DROID action statistics without assuming one dataset version."""
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -71,7 +72,23 @@ def validate_checkpoint(checkpoint):
     saved=load_file(checkpoint/'policy_postprocessor_step_0_unnormalizer_processor.safetensors')
     from ft_reference import load_reference
     reference=load_reference(checkpoint,saved)
-    report=validate_stats(saved,training['dataset']['repo_id'],reference)
+    dataset = training['dataset']['repo_id']
+    # Both SNU FT snapshots use the PT normalizer. Its action quantiles
+    # differ from the auxiliary derived column. Only accept this audited pair.
+    snu_pt = (dataset == 'droid/coffee_making_snu_2_noops_joint_velocity_pi05_sel46b1884167c4edd3'
+              and training.get('normalization_stats') == 'pt'
+              and training.get('droid_idle_filter', {}).get('stage') == 'FT_PI05'
+              and reference is None)
+    if snu_pt:
+        expected = '6c9bdea6ef5a6080f721fb6675e31ec06a343d797914085c599daff8f97dcf24'
+        for filename in ('policy_preprocessor_step_3_normalizer_processor.safetensors',
+                         'policy_postprocessor_step_0_unnormalizer_processor.safetensors'):
+            if hashlib.sha256((checkpoint / filename).read_bytes()).hexdigest() != expected:
+                raise ValueError('Unexpected SNU Pi0.5 PT normalization statistics')
+    report = validate_stats(saved, dataset, reference, allow_recomputed_quantiles=snu_pt)
+    if snu_pt:
+        report['statistics_scope'] = 'pretraining'
+        report['normalization_stats'] = 'pt'
     for name,registry in [('policy_preprocessor.json','relative_actions_processor'),
                           ('policy_postprocessor.json','absolute_actions_processor')]:
         for step in json.loads((checkpoint/name).read_text())['steps']:

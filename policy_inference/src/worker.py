@@ -4,14 +4,15 @@ import json
 from pathlib import Path
 import sys
 
-from common import ROOT,load_config,existing_module
+from common import ROOT,load_pi05_config,existing_module
 from model import LeRobotPolicy,dataset_observation
 
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('command',choices=['smoke','server'])
+    parser.add_argument('--ft-step',type=int,choices=(5000,10000))
     parser.add_argument('--config',type=Path,required=True);args=parser.parse_args()
-    cfg=load_config(args.config)
+    cfg=load_pi05_config(args.config,args.ft_step)
     policy=LeRobotPolicy(cfg)
     obs=dataset_observation(cfg)
     runs=[policy.infer(obs) for _ in range(3)]

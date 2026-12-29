@@ -25,9 +25,16 @@ GPU_PYTHON = WORKSPACE / "envs/teleassist/bin/python"
 def load_config(path, space=None):
     config = yaml.safe_load(path.read_text())
     residual, steering, learning = config["residual"], config["steering"], config["learning"]
+    space = space or config.get("action_space", "eef")
+    if space == "joint":
+        # Session configs and reports show only the limits this controller uses.
+        residual.pop("max_step_mm", None)
+        residual.pop("max_step_deg", None)
+    else:
+        for key in ("max_step_mm", "max_step_deg"):
+            if not math.isfinite(residual[key]) or residual[key] <= 0:
+                raise ValueError(f"residual.{key} must be positive")
     for name, value in [("control_hz", config["control_hz"]),
-                        ("residual.max_step_mm", residual["max_step_mm"]),
-                        ("residual.max_step_deg", residual["max_step_deg"]),
                         ("steering.moving_mm", steering["moving_mm"]),
                         ("steering.moving_deg", steering["moving_deg"])]:
         if not math.isfinite(value) or value <= 0:
@@ -50,14 +57,14 @@ def load_config(path, space=None):
     if not isinstance(learning.get("human_only", False), bool):
         raise ValueError("learning.human_only must be true or false")
     if learning.get("human_only"):
-        learning["name"] += "_step_mask"
+        learning["name"] += "_correction_mask"
     if not isinstance(learning["present_first"], bool):
         raise ValueError("learning.present_first는 true 또는 false여야 합니다.")
-    space = space or config.get("action_space", "eef")
     if space not in ("eef", "joint", "xyz"):
         raise ValueError("action_space must be eef, joint or xyz")
     config["action_space"] = space
     if space == "joint":
+        learning["correction_steps"] = [0, 0]  # Joint targets use the action itself.
         bound = residual["max_joint_step_deg"]
         if not math.isfinite(bound) or bound <= 0:
             raise ValueError("max_joint_step_deg must be positive")
@@ -70,6 +77,8 @@ def load_config(path, space=None):
         if (not isinstance(hold, list) or len(hold) != 2 or any(type(i) is not int for i in hold)
                 or not 1 <= hold[0] <= hold[1] < 2**63 - 1):
             raise ValueError("noise_hold_steps must be two ordered positive integers")
+        if not sigma:
+            learning["name"] += "_no_exploration"
     if space != "eef":
         learning["name"] += "_" + model_tag(config)
     learning["folder"] = str((path.parent / learning["folder"] / str(learning["name"])).resolve())
@@ -282,6 +291,8 @@ def main():
         config["residual"]["max_step_mm"] = PUSH_STEP_MM
     if args.command in ("learn", "policy", "probe", "delay") and "workspace_m" not in config["residual"]:
         print("No TeleAssist XYZ bounds. Residuals can move below the former Z limit. Check clearance.", flush=True)
+    if args.command in ("learn", "policy") and config["action_space"] == "joint":
+        print("Joint mode has no Cartesian step or cumulative offset cap. The arm can keep moving with GELLO still.", flush=True)
     if args.command == "learn" and config["action_space"] == "joint" and config["policy"].get("joint_noise_deg"):
         print("Joint exploration enabled. The robot can move automatically as soon as following starts, "
               "even before policy activation.", flush=True)

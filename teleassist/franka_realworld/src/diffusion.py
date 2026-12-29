@@ -1,6 +1,6 @@
 """The diffusion head of Live Imitation (arXiv 2612.16126): observation -> the next H actions.
 
-Actions are fractions of the largest step in [-1, 1], the gripper last. Needs only torch and
+Actions use joint z-scores or Cartesian step fractions, gripper last. Needs only torch and
 numpy, because the simulation uses this file too.
 """
 import math
@@ -13,7 +13,7 @@ from torch.nn import functional as F
 HORIZON, EXECUTE = 5, 4    # Predicted steps, and how many of them run before the next prediction
 LEVELS = 10                # Noise levels, all used again when sampling
 CANDIDATES = 8
-MIN_UPDATES = 500          # Before that the samples are still mostly noise, so the residual stays zero
+MIN_UPDATES = 500          # Simulation warm-up. Real robot threshold lives in policy.py.
 LARGEST_CHANGE = 1.0       # Of the residual between two steps; prefer a candidate without such a jerk
 
 
@@ -51,8 +51,9 @@ class Block(nn.Module):
 class Denoiser(nn.Module):
     """(observation, noisy actions, noise level) -> the noise in them"""
 
-    def __init__(self, observation_size, action_size, width=512, blocks=3):
+    def __init__(self, observation_size, action_size, width=512, blocks=3, clean_limit=1.):
         super().__init__()
+        self.clean_limit = clean_limit
         self.shape = (HORIZON, action_size)
         self.fourier = nn.Parameter(torch.randn(64) * 0.2)
         self.level = nn.Sequential(linear(128, 256, nn.init.xavier_uniform_), nn.SiLU(),
@@ -75,7 +76,7 @@ class Denoiser(nn.Module):
         noise, kept = torch.randn_like(actions), self.kept[level, None, None]
         noisy = kept.sqrt() * actions + (1 - kept).sqrt() * noise
         predicted = self(observation, noisy, level)
-        clean = ((noisy - (1 - kept).sqrt() * predicted) / kept.sqrt()).clamp(-1, 1)
+        clean = ((noisy - (1 - kept).sqrt() * predicted) / kept.sqrt()).clamp(-self.clean_limit, self.clean_limit)
         # Keep the original summed-chunk scale when all steps are active.
         if human_mask is None:
             loss = F.mse_loss(predicted, noise) * math.prod(self.shape)
@@ -92,7 +93,7 @@ class Denoiser(nn.Module):
         for t in reversed(range(LEVELS)):
             kept = self.kept[t]
             predicted = self(observation, x, torch.full((count,), t, device=x.device))
-            clean = ((x - (1 - kept).sqrt() * predicted) / kept.sqrt()).clamp(-1, 1)
+            clean = ((x - (1 - kept).sqrt() * predicted) / kept.sqrt()).clamp(-self.clean_limit, self.clean_limit)
             if t == 0:
                 return clean
             noise, before = (x - kept.sqrt() * clean) / (1 - kept).sqrt(), self.kept[t - 1]
@@ -110,7 +111,7 @@ def cubic(steps):
 CUBIC = {steps: cubic(steps) for steps in range(1, HORIZON + 1)}
 
 
-def choose(candidates, last, execute=EXECUTE):
+def choose(candidates, last, execute=EXECUTE, *, bounded=False):
     """(count, H, actions) -> the `execute` steps to run: smooth motion, the gripper as predicted.
 
     last: motion of the step before. The first candidate that continues it without a jerk, otherwise
@@ -119,6 +120,8 @@ def choose(candidates, last, execute=EXECUTE):
     plans = np.array(candidates[:, :execute], dtype=float)
     path = np.einsum("ij,kjd->kid", CUBIC[execute], plans[..., :-1].cumsum(1))
     plans[..., :-1] = np.diff(path, axis=1, prepend=0)
+    if bounded:
+        np.clip(plans, -1., 1., out=plans)
     before = np.broadcast_to(last, (len(plans), 1, plans.shape[-1] - 1))
     change = np.abs(np.diff(np.concatenate([before, plans[..., :-1]], 1), axis=1)).max((1, 2))
     fine = np.flatnonzero(change <= LARGEST_CHANGE)

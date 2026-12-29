@@ -196,8 +196,9 @@ def learning_summary(session):
     used = [record for record in records if record["moved"] is not None]
     if not used:
         return ["학습              쓸 수 있는 step이 없음"]
+    zscore = "normalization_steps" in used[-1]
     lines = [f"학습              데이터 {used[-1]['steps']} step, 업데이트 {records[-1]['updates']}회",
-             "  분   조종 시간   모방 오차   residual 크기"]
+             "  분   조종 시간   모방 오차   " + ("예측 z 벡터 길이" if zscore else "residual 크기")]
     if "eligible_chunks" in used[-1]:
         lines.insert(1, f"사람 개입 청크    누적 {used[-1]['eligible_chunks']}개")
     for start in range(0, len(used), RECORDS_PER_MINUTE):
@@ -207,8 +208,9 @@ def learning_summary(session):
             values = [record[name] for record in part if name in record]
             return np.mean(values) if values else np.nan
 
+        size = format(mean("action_size"), "10.2f" if zscore else "10.0%")
         lines.append(f"  {start // RECORDS_PER_MINUTE + 1:2d}   {mean('moved'):8.0%}   {mean('imitation_loss'):8.3f}"
-                     f"   {mean('action_size'):10.0%}")
+                     f"   {size}")
     return lines
 
 

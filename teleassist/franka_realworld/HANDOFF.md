@@ -17,7 +17,7 @@
 사람 (가끔)  ── 움직임 ──┐
                         + ──> 실제 움직임 ──> 로봇
 residual policy (항상) ──┘        │
-        ^                         └─ 그 step의 residual + 5~7 step 뒤 사람의 수정 = 모방 정답
+        ^                         └─ eef와 xyz에서 그 step의 residual + 5~7 step 뒤 사람의 수정 = 모방 정답
         └─ 손목 영상, 최근 8 step의 측정 상태와 실제 동작
 ```
 
@@ -27,7 +27,7 @@ residual policy (항상) ──┘        │
 
 ### 실기 action space 비교
 
-기존 eef가 기본값입니다. `./run.sh learn --action-space joint`는 7관절 delta와 그리퍼, `./run.sh learn --action-space xyz`는 기존 7D 동작 이력을 유지하고 손 이동과 그리퍼만 예측합니다. xyz의 방향 목표는 GELLO가 정합니다. `cuda`와 `policy`도 같은 옵션을 받습니다. Joint는 현재 관절각과 그리퍼 열림 8개 및 최근 8개 동작 64개를 사용합니다. `_joint_state72` 실험은 기존 135차원 Joint 모델과 분리됩니다. 아래 구조 표는 eef 기준입니다. 모드별 입력, 제한, 파일 구분은 README에 있습니다.
+기존 eef가 기본값입니다. `./run.sh learn --action-space joint`는 7관절 delta와 그리퍼, `./run.sh learn --action-space xyz`는 기존 7D 동작 이력을 유지하고 손 이동과 그리퍼만 예측합니다. xyz의 방향 목표는 GELLO가 정합니다. `cuda`와 `policy`도 같은 옵션을 받습니다. Joint는 손목 RGB 한 장과 현재 관절각 7개, 실제 그리퍼 열림 1개를 사용합니다. 동작 이력은 입력에서 제외합니다. `_joint_state8_axis_same_step_zscore` 실험은 기존 72차원 및 135차원 Joint 모델과 분리됩니다. 아래 구조 표는 eef 기준입니다. 모드별 입력, 제한, 파일 구분은 README에 있습니다.
 
 ## 2. 현재 구조 (2026-12-29, 실기 미확인)
 
@@ -35,13 +35,14 @@ residual policy (항상) ──┘        │
 |---|---|
 | policy 입력 | 손목 영상 특징 512 + 현재 측정 손 자세 9 + 최근 8 step × (상대 자세 9 + 그리퍼 열림 1 + 목표 변화 6 + 그리퍼 명령 1) = 657개 |
 | 모델 | Live Imitation 구조: ResNet-34(GroupNorm, 처음부터 학습, 128×128) + diffusion head. 약 3,240만 파라미터 |
-| policy 출력 | 다음 5 step의 이동·회전·그리퍼. 4 step 실행하고 다시 예측. 업데이트 500번까지는 0 |
+| policy 출력 | 다음 5 step의 이동·회전·그리퍼. 4 step 실행하고 다시 예측. 업데이트 300회 미만은 0 |
 | 모방 정답 | 그 step의 residual(노이즈 제외) + `correction_steps`(5~7) step 뒤 사람 동작의 평균. 그리퍼는 3 step 뒤 상태. `present_first: true`면 처음 1000 step만 그 순간의 동작 |
-| 탐색 노이즈 | joint 학습은 500회 미만 실제 팔에 적용 (`joint_noise_deg: 0.6`, 3~8 step). 추종 즉시 자동 이동 가능. EEF와 XYZ는 `noise_mm: 0` |
+| 탐색 노이즈 | joint 기본값은 꺼짐 (`joint_noise_deg: 0.0`). 학습 이름에 `_no_exploration` 추가. EEF와 XYZ는 `noise_mm: 0` |
 | 학습 | 배치 960(240씩 4번), 초당 최대 8회, 매 업데이트 직후 배포. policy는 예측 직전에 최신 가중치 확인 |
 | 학습 중 가중치 전달 | 메모리 `/dev/shm/teleassist_<세션>.pt`. `franka_realworld/outputs/<learning.name>/`에 30초마다와 종료 때 저장 |
-| 학습 데이터 파일 | `experience_rgb_crop_step_mask_state145.f32` |
-| `learning.human_only` | 기본 true. 5개 동작 중 사람이 팔 또는 그리퍼를 조작한 step에만 loss 적용. 학습 이름과 파일명에 `_step_mask` 추가. 기준은 README.md 참조 |
+| 학습 데이터 파일 | `experience_rgb_crop_correction_mask_state145.f32` |
+| joint 학습 정답 | 각 동작과 같은 시점의 human + 적용된 residual − 탐색 노이즈. 그리퍼 명령과 개입 마스크도 같은 시점. 처음 512개 사람 조작 전이에서 관절각과 delta의 평균·표준편차를 따로 고정. 그리퍼 제외. 학습 정답은 자르지 않고 추론 시 역정규화 후 관절별 실행 한도 적용. joint는 GELLO 기준 누적 ±1 rad 한도와 손끝 이동·회전 step 한도를 적용하지 않음. 관절 위치, 관절별 보정량과 그 변화량, 전송 속도 제한 유지. 새 이름은 `_joint_state8_axis_same_step_zscore`로 끝남 |
+| `learning.human_only` | 기본 true. 각 동작의 5~7 step 뒤 팔 조작 또는 해당 그리퍼 정답 시점의 사람 입력이 있을 때 loss 적용. 학습 이름과 파일명에 `_correction_mask` 추가. 기준은 README.md 참조 |
 | `learning.name` | `cup_human5to7_diffusion_crop`. 처음부터 새로 학습. 9~11이 측정값이지만 실기에서 5~7이 더 잘 됐음 |
 
 - 새 step이 2초 넘게 없으면(HOME 이동, 대기) 학습을 쉽니다. 같은 데이터만 반복해 과적합하지 않게 하기 위해서입니다.
@@ -64,7 +65,7 @@ residual policy (항상) ──┘        │
 3. **`./run.sh`** (NUC에서 `~/dohyeon/start_server.sh`를 먼저 켬): policy 없이 조종감이 전과 같은지, 방아쇠를 끝까지 당길 때마다 그리퍼가 한 번씩 바뀌는지.
 4. **`./run.sh probe`**: 손 기준 세 축 이동이 맞는 방향인지. 리포트의 `residual 반응`.
 5. **`./run.sh delay`**: 약 2분. 방법은 README의 "timedelay 측정". 리포트의 추천값을 `learning.correction_steps`에 적고, 5~7과 다르면 `learning.name`도 바꿉니다.
-6. **`./run.sh learn`**: HOME 전에 Continue Learning(목록에서 선택) 또는 Retrain from Scratch(첫 학습 또는 새 실험)를 선택합니다. 이어서 학습하면 바로 policy가 개입할 수 있습니다. 같은 작업을 10분 이상. 기본값 `present_first: false`에서는 연속 13 step이 모이면 학습을 시작하고, 업데이트 500번 뒤부터 팔과 그리퍼에 policy가 개입합니다.
+6. **`./run.sh learn`**: HOME 전에 Continue Learning(목록에서 선택) 또는 Retrain from Scratch(첫 학습 또는 새 실험)를 선택합니다. 이어서 학습하면 바로 policy가 개입할 수 있습니다. 같은 작업을 10분 이상. 기본값 `present_first: false`에서는 joint는 유효한 사람 조작 512 step, eef와 xyz는 연속 13 step이 모이면 학습을 시작하고, 업데이트 300회부터 팔과 그리퍼에 policy가 개입합니다.
 7. 리포트(`reports/<세션>.txt`)를 보고, 사용자에게 확인받아 커밋·push합니다.
 
 실기 전에 원인을 모른 채 남은 문제: NUC 제어기가 조종 중 멈춤(세션 `20261214_205926`), 손목 카메라 USB 끊김, GELLO 수신 공백(최대 720 ms), HOME `update_joints` 시간 초과. 자세한 내용은 EXPERIMENTS.md에 있습니다.
@@ -135,7 +136,7 @@ record 버튼 ──> teleop_flow ── 추종 ON/OFF 토픽 ──> Franka 노
 
 ## 7. 그다음 단계와 정한 것
 
-- 왼쪽 손목 RGB의 중앙 정사각형을 128×128로 줄여 씁니다. 모델은 Live Imitation(arXiv 2612.16126) 구조이고 `actor_diffusion_crop_step_mask_state145.pt`와 `learner_diffusion_crop_step_mask_state145.pt`를 저장합니다. 이 모델은 실기 미확인입니다. 전체 화면을 축소하던 기존 세션의 데이터와 체크포인트는 중앙 크롭 학습 목록에서 제외됩니다.
+- 왼쪽 손목 RGB의 중앙 정사각형을 128×128로 줄여 씁니다. 모델은 Live Imitation(arXiv 2612.16126) 구조이고 `actor_diffusion_crop_correction_mask_state145.pt`와 `learner_diffusion_crop_correction_mask_state145.pt`를 저장합니다. 이 모델은 실기 미확인입니다. 전체 화면을 축소하던 기존 세션의 데이터와 체크포인트는 중앙 크롭 학습 목록에서 제외됩니다.
 - [논의 중, 미정] 실제 물리와 손목 영상이 있는 시뮬레이터 실험. 실기 전 확인용으로는 robosuite(Panda, 손목 카메라), 작업을 늘리는 용도로는 OCBench를 후보로 이야기했습니다.
 - 추종 중에 누적 residual을 자동으로 줄이지 않습니다. 어긋남이 커지면 record로 끝내고 HOME에서 다시 시작합니다. 이렇게 끊은 것은 실패가 아니라 중간에 잘린 것으로 봅니다.
 - 기본 설정에서 이전 기록으로 정했던 `residual.workspace_m`을 제거했습니다. 과거 설정에 명시된 경계는 지원합니다. 기본 설정에서는 policy와 probe, delay 모두 테이블 높이를 검사하지 않습니다.

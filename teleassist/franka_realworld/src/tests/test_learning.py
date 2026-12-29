@@ -136,7 +136,7 @@ class ReplayTests(unittest.TestCase):
         rows["human"][1, 6] = 0.00001  # raw joint jitter does not count
         rows["eef_human"][2, 0] = 0.002
         rows["pull"][3] = 1
-        rows["eef_human"][5, 4] = np.radians(0.6)
+        rows["eef_human"][10, 4] = np.radians(0.6)
         rows["human"][[8, 10]] = 0.3 * scale
         buf = ReplayBuffer("cpu", scale, [5, 7], capacity=32, read=number,
                            intervention_limits=steering_limits(config("")))
@@ -145,29 +145,43 @@ class ReplayTests(unittest.TestCase):
         buf.add(rows[12:], Path("."), 12)
         np.testing.assert_array_equal(buf.choices, [0])
         batch = buf.sample(1, np.random.default_rng(0))
-        np.testing.assert_array_equal(batch["human_mask"], [[False, True, True, False, True]])
+        np.testing.assert_array_equal(batch["human_mask"], [[True, False, True, True, True]])
         wanted = batch["wanted"][0]
         np.testing.assert_allclose(wanted[:, 0], [0.3, 0.3, 0.4, 0.3, 0.3], atol=1e-6)
 
-    def test_human_only_any_gripper_or_arm_action_within_exact_chunk(self):
+    def test_human_only_delayed_arm_and_gripper_windows(self):
         from replay import ReplayBuffer
         for field, value in [("pull", 1), ("changed_by", HUMAN), ("human", 0.002)]:
-            rows = steps(20)
+            rows = steps(24)
             rows["residual"] = MAX_STEP
             rows["closed"] = 1
             rows["changed_by"][2] = POLICY
-            rows[field][6] = value
+            rows[field][12] = value
             buf = ReplayBuffer("cpu", MAX_STEP, [5, 7], capacity=32, read=number,
                                intervention_limits=steering_limits(config("")))
             buf.add(rows, Path("."))
-            np.testing.assert_array_equal(buf.choices, [1, 2, 3, 4, 5])
+            expected = np.arange(7) if field == "human" else np.arange(5, 10)
+            np.testing.assert_array_equal(buf.choices, expected)
             buf.drop_oldest(3)
-            np.testing.assert_array_equal(buf.choices, [0, 1, 2])
+            np.testing.assert_array_equal(buf.choices, expected[expected >= 3] - 3)
+
+    def test_mask_excludes_unrelated_motion_and_uses_immediate_demo_arm(self):
+        from replay import ReplayBuffer
+        rows = steps(13)
+        rows["human"][1, 0] = .003
+        rows["pull"][8] = 1  # inside arm correction window, beyond gripper labels
+        rows["changed_by"][4] = POLICY
+        for demo in (False, True):
+            buf = ReplayBuffer("cpu", MAX_STEP, [5, 7], capacity=32, read=number,
+                               present_first=demo, intervention_limits=steering_limits(config("")))
+            buf.add(rows, Path("."))
+            self.assertEqual(len(buf), int(demo))
+            np.testing.assert_array_equal(buf.masks[0], [demo, False, False, False, False])
 
     def test_human_only_rejects_chunk_across_gap(self):
         from replay import ReplayBuffer
         rows = steps(13)
-        rows["pull"][1] = 1
+        rows["pull"][3] = 1
         rows["step"][11:] += 1
         buf = ReplayBuffer("cpu", MAX_STEP, [5, 7], capacity=32, read=number,
                            intervention_limits=steering_limits(config("")))

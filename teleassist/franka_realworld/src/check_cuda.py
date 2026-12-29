@@ -8,6 +8,7 @@ import torch
 
 from diffusion import HORIZON
 from experience import filenames
+from joint_norm import CALIBRATION_STEPS
 from observation import state_size, output_size
 from learner import BATCH_SIZE, MAX_UPDATES_PER_S
 from training import Trainer
@@ -34,6 +35,8 @@ def main():
         config["learning"]["folder"] = args.folder
     policy = Policy(device, config)
     policy.reload()
+    if args.mode == "learn" and config["action_space"] == "joint" and policy.norm is None:
+        print(f"Joint normalization needs {CALIBRATION_STEPS} human steps before the first update.")
     print(f"Policy warmup (max of 20): {measure_compute_ms(policy):.1f} ms")
     # Validate the selected checkpoint before HOME. The test never writes weights.
     trainer = Trainer(device, config)
@@ -42,6 +45,8 @@ def main():
         saved = torch.load(checkpoint, map_location="cpu", weights_only=True, mmap=True)
         check_settings(saved, config)
         trainer.load_state_dict(saved["trainer"])
+        if config["action_space"] == "joint" and (policy.norm is None or policy.norm.tolist() != saved.get("joint_norm")):
+            raise ValueError("Actor and learner joint statistics do not match")
         if policy.updates != trainer.updates or not torch.equal(policy.flat, trainer.flat):
             raise ValueError("Policy and learner checkpoints do not match")
     batch = {"rgb": torch.randint(256, (BATCH_SIZE, HEIGHT, WIDTH, 3), dtype=torch.uint8, device=device),
@@ -65,7 +70,7 @@ def main():
     training.join()
     rate = min(MAX_UPDATES_PER_S, 1 / seconds[0])
     print(f"Policy while training (max of 20): {busy_ms:.1f} ms · update {seconds[0] * 1000:.0f} ms, "
-          f"about {rate:.1f} per second · residual starts after about {MIN_UPDATES / rate:.0f} s of teleop · "
+          f"about {rate:.1f} per second · {MIN_UPDATES} updates take about {MIN_UPDATES / rate:.0f} s after data collection · "
           f"GPU memory {torch.cuda.max_memory_allocated() / 2**30:.1f} GB")
     if not torch.isfinite(metrics["imitation_loss"]):
         raise RuntimeError("CUDA 학습 검사에서 유효하지 않은 손실이 발생했습니다.")

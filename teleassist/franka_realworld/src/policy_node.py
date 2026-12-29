@@ -21,7 +21,7 @@ import yaml
 from experience import ROW, ExperienceWriter
 from kinematics import FrankaArm
 from observation import (ACTION_FIELDS, ACTION_TOPIC, OBSERVATION_TOPIC, StateHistory, largest_step,
-                         JOINT_ACTION, JOINT_FIELDS, FIELDS, JointHistory, action_space, motion_scale, state_size,
+                         JOINT_ACTION, JOINT_FIELDS, FIELDS, joint_state, action_space, motion_scale, state_size,
                          pack, unpack)
 from policy import MIN_UPDATES, ExplorationNoise, JointExplorationNoise, Policy, choose_device, live_file
 from wrist_image import HEIGHT, WIDTH, IMAGE_TOPIC, rgb_image
@@ -32,7 +32,6 @@ MAX_IMAGE_AGE_S = 0.3
 class PolicyNode(Node):
     def __init__(self, config, policy, log_file, experience=None, session=None):
         super().__init__("teleassist_policy")
-        self.max_step = largest_step(config)
         self.policy = policy
         self.last_observation = -np.inf
         self.control_hz = config["control_hz"]
@@ -47,10 +46,11 @@ class PolicyNode(Node):
             if config.get("mode") == "learn" and sigma and policy.updates < MIN_UPDATES:
                 self.joint_noise = JointExplorationNoise(sigma, motion_scale(config)[0],
                                                          config["policy"].get("noise_hold_steps", (3, 8)))
-            self.history = JointHistory(motion_scale(config))
+            self.build_state = joint_state
         else:
+            self.max_step = largest_step(config)
             self.noise = ExplorationNoise(config["policy"]["noise_mm"], self.max_step)
-            self.history = StateHistory(FrankaArm(), self.max_step)
+            self.build_state = StateHistory(FrankaArm(), self.max_step).add
         self.log_file = log_file
         self.experience = experience    # Only when learning
         self.previous_step = -1
@@ -105,7 +105,7 @@ class PolicyNode(Node):
                 self.joint_noise.reset()
         self.previous_step = step
         self.last_observation = start
-        state = self.history.add(observation)
+        state = self.build_state(observation)
         image_age = start - self.image_time
         if image_age > MAX_IMAGE_AGE_S:
             self.forget_plan()

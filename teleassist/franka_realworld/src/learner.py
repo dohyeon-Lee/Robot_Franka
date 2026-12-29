@@ -16,7 +16,8 @@ import torch
 import yaml
 
 from experience import filenames, earlier_sessions, read_experience
-from observation import motion_scale, output_size
+from joint_norm import CALIBRATION_STEPS, JointNorm
+from observation import action_space, motion_scale, output_size
 from policy import MIN_UPDATES, check_settings, choose_device, fixed_settings, live_file
 from replay import ReplayBuffer
 from steering import human_moved, steering_limits
@@ -36,6 +37,8 @@ def write_atomically(path, write):
 
 
 class Learner:
+    norm = None
+
     def __init__(self, config, session, device, seed=0):
         torch.manual_seed(seed)
         self.config = config
@@ -44,9 +47,13 @@ class Learner:
         self.random = np.random.default_rng(seed)
         self.data_file, self.actor_file, self.checkpoint_file = filenames(config)
         limits = steering_limits(config) if config["learning"].get("human_only") else None
-        self.buffer = ReplayBuffer(device, motion_scale(config), config["learning"]["correction_steps"],
+        scale = motion_scale(config)
+        if action_space(config) == "joint":
+            self.norm = JointNorm(device, steering_limits(config))
+            scale = np.ones(7)  # Preserve raw radians in replay until the statistics are frozen.
+        self.buffer = ReplayBuffer(device, scale, config["learning"]["correction_steps"],
                                    config["learning"]["present_first"], motion_dim=output_size(config) - 1,
-                                   intervention_limits=limits)
+                                   intervention_limits=limits, same_step=action_space(config) == "joint")
         self.trainer = Trainer(device, config)
         self.rows_read = 0
         self.paused = False
@@ -62,16 +69,22 @@ class Learner:
         if path.is_file():
             checkpoint = torch.load(path, map_location=device, weights_only=True)
             check_settings(checkpoint, self.config)
+            if self.norm is not None:
+                self.norm.load(checkpoint.get("joint_norm"))
             self.trainer.load_state_dict(checkpoint["trainer"])
         for earlier in earlier_sessions(self.session, self.config["learning"]["name"], self.config):
             rows = read_experience(earlier, config=self.config)
             if len(rows):
                 self.buffer.add(rows, earlier.parent)
+                if self.norm is not None:
+                    self.norm.observe(rows, earlier.parent)
 
     def read_new_steps(self):
         rows = read_experience(self.session / self.data_file, self.rows_read, self.config)
         if len(rows):
             added = self.buffer.add(rows, self.session, self.rows_read)
+            if self.norm is not None:
+                self.norm.observe(rows, self.session)
             self.rows_read += len(rows)
             if added or not self.buffer.human_only:
                 self.last_step = time.monotonic()
@@ -79,10 +92,15 @@ class Learner:
             self.moved.extend(human_moved(human, rows["pull"], steering_limits(self.config)))
 
     def ready(self):
+        if self.norm is not None and self.norm.stats is None:
+            return False
         return len(self.buffer) >= self.buffer.min_transitions and time.monotonic() - self.last_step < IDLE_S
 
     def update(self):
-        self.metrics = self.trainer.update(self.buffer.sample(BATCH_SIZE, self.random))
+        batch = self.buffer.sample(BATCH_SIZE, self.random)
+        if self.norm is not None:
+            self.norm.normalize(batch)
+        self.metrics = self.trainer.update(batch)
 
     def sync_pause(self, initial=False):
         """Acknowledge the operator between complete optimizer steps and publications."""
@@ -122,11 +140,15 @@ class Learner:
             raise FloatingPointError("Non-finite RGB parameters, publication stopped")
         weights = {"flat": self.trainer.flat.cpu(),
                    "updates": self.trainer.updates, "t": time.monotonic(), "settings": fixed_settings(self.config)}
+        if self.norm is not None:
+            weights["joint_norm"] = self.norm.stats
         write_atomically(path, lambda temporary: torch.save(weights, temporary))
 
     def save(self):
         """For the next run."""
         checkpoint = {"trainer": self.trainer.state_dict(), "settings": fixed_settings(self.config)}
+        if self.norm is not None:
+            checkpoint["joint_norm"] = self.norm.stats
         write_atomically(self.folder / self.checkpoint_file, lambda path: torch.save(checkpoint, path))
         self.publish(self.folder / self.actor_file)
 
@@ -134,6 +156,8 @@ class Learner:
         if self.paused:
             policy = "Policy still active" if self.trainer.updates >= MIN_UPDATES else "Residual still off"
             return f"Learning paused at {self.trainer.updates} updates · {policy} · Data collection enabled"
+        if self.norm is not None and self.norm.stats is None:
+            return f"Joint normalization · {self.norm.count}/{CALIBRATION_STEPS} human steps · Residual off"
         if self.buffer.human_only and not self.ready():
             return f"Waiting for human input · {self.buffer.total} eligible chunks · {self.trainer.updates} updates"
         if len(self.buffer) < self.buffer.min_transitions:
@@ -149,6 +173,8 @@ class Learner:
         record = {"t": time.monotonic(), "steps": self.buffer.total, "updates": self.trainer.updates,
                   "moved": float(np.mean(self.moved)) if self.moved else None}
         record["paused"] = self.paused
+        if self.norm is not None:
+            record["normalization_steps"] = self.norm.count
         if self.buffer.human_only:
             record["eligible_chunks"] = self.buffer.total
             record["steps"] = self.rows_read

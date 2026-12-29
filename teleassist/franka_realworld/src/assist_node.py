@@ -34,18 +34,18 @@ class AssistNode(Node):
     def __init__(self, config, joint_profile, log_file):
         super().__init__("teleassist")
         self.arm = FrankaArm()
-        max_step = largest_step(config)
         workspace = config["residual"].get("workspace_m")
         space = action_space(config) if config.get("mode", "learn") in ("learn", "policy") else "eef"
         self.joint_mode = space == "joint"
         self.action_fields = JOINT_ACTION if self.joint_mode else ACTION_FIELDS
         bounds = None if workspace is None else [workspace[axis] for axis in "xyz"]
-        args = self.arm, max_step[0], max_step[3], bounds
         if self.joint_mode:
             self.allow_joint_noise = config.get("mode") == "learn" and config["policy"].get("joint_noise_deg", 0) > 0
-            self.offset = JointOffset(*args, motion_scale(config)[0])
+            self.offset = JointOffset(self.arm, motion_scale(config)[0], bounds)
         else:
-            self.offset = (TranslationOffset if space == "xyz" else HandOffset)(*args)
+            max_step = largest_step(config)
+            cls = TranslationOffset if space == "xyz" else HandOffset
+            self.offset = cls(self.arm, max_step[0], max_step[3], bounds)
         self.gripper = Gripper()
         self.log_file = log_file
         self.following = False

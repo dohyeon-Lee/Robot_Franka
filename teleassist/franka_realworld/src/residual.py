@@ -13,7 +13,7 @@ from scipy.spatial.transform import Rotation
 DAMPING = 0.01                          # Keeps joint steps small near singular poses
 MAX_ITERATIONS = 20
 MAX_JOINT_SPEED = 1.5                   # rad/s, of the joint offset only
-MAX_JOINT_OFFSET = 1.0                  # rad
+MAX_JOINT_OFFSET = 1.0                  # rad, Cartesian modes only
 REACHED = (0.002, np.radians(1))        # A residual that the arm cannot follow this closely is refused
 
 
@@ -124,10 +124,9 @@ class TranslationOffset(HandOffset):
 
 
 class JointOffset:
-    """Add a bounded joint offset to GELLO. FK checks the effect of each joint increment."""
-    def __init__(self, arm, max_step_m, max_step_rad, workspace, max_joint_step):
+    """Integrate residuals within joint position limits, without a GELLO-relative radius."""
+    def __init__(self, arm, max_joint_step, workspace=None):
         self.arm = arm
-        self.max_step_m, self.max_step_rad = max_step_m, max_step_rad
         self.max_joint_step = max_joint_step
         self.low, self.high = workspace_bounds(workspace)
         self.reset()
@@ -135,6 +134,7 @@ class JointOffset:
     def reset(self):
         self.delta = np.zeros(7)
         self.b = np.zeros(7)
+        self.last_step = np.zeros(7)
         self.position, self.turn = np.zeros(3), np.eye(3)
 
     def bounded(self, q, offset):
@@ -146,35 +146,40 @@ class JointOffset:
         self.position, self.turn = pos - hand, rot.T @ matrix
         return pos, matrix
 
-    def feasible(self, before, after):
-        pos, rot = self.arm.hand(before)
-        moved, turned = self.arm.hand(after)
+    def within_workspace(self, before, after):
+        """Honor explicit position bounds only. Joint mode has no Cartesian step limits."""
+        if np.isneginf(self.low).all() and np.isposinf(self.high).all():
+            return True
+        pos, _ = self.arm.hand(before)
+        moved, _ = self.arm.hand(after)
         return (np.all(moved >= np.minimum(pos, self.low) - 1e-12)
-                and np.all(moved <= np.maximum(pos, self.high) + 1e-12)
-                and np.linalg.norm(moved - pos) <= self.max_step_m
-                and np.linalg.norm(rotation_vector(rot.T @ turned)) <= self.max_step_rad)
+                and np.all(moved <= np.maximum(pos, self.high) + 1e-12))
 
     def step(self, residual, q):
         before = self.bounded(q, self.delta)
         self.delta = before - q
-        change = limit_norm(residual, self.max_joint_step)
-        if not change.any():
-            return np.zeros(7)
-        for _ in range(10):
-            candidate = self.bounded(q, np.clip(self.delta + change, -MAX_JOINT_OFFSET, MAX_JOINT_OFFSET))
-            if self.feasible(before, candidate):
+        # At the policy tick, bound each residual and its first difference.
+        # Zero is always admissible, including on a missing policy response.
+        limit = self.max_joint_step
+        change = np.clip(residual, -limit, limit)
+        previous = np.clip(self.last_step, -limit, limit)
+        change = np.clip(change, previous - limit, previous + limit)
+        self.last_step = np.zeros(7)
+        if change.any():
+            candidate = self.bounded(q, self.delta + change)
+            if self.within_workspace(before, candidate):
                 self.delta = candidate - q
-                return candidate - before
-            change *= 0.5
-        return np.zeros(7)
+                self.last_step = candidate - before
+        return self.last_step.copy()
 
     def command(self, q, seconds):
         before = self.bounded(q, self.b)
-        change = limit_norm(self.bounded(q, self.delta) - before, self.max_joint_step)
-        change *= min(1.0, MAX_JOINT_SPEED * seconds / max(np.abs(change).max(), 1e-12))
-        if change.any() and not self.feasible(before, before + change):
+        limit = min(self.max_joint_step, MAX_JOINT_SPEED * max(0., seconds))
+        change = np.clip(self.bounded(q, self.delta) - before, -limit, limit)
+        if change.any() and not self.within_workspace(before, before + change):
             # Do not queue a blocked move for a later GELLO pose.
             self.delta = before - q
+            self.last_step.fill(0)
             change.fill(0)
         sent = before + change
         self.b = sent - q

@@ -32,6 +32,19 @@ class ReconnectTests(unittest.TestCase):
         self.assertIn('reflex', self.log.read_text())
         self.server.terminate.assert_not_called()
 
+    def test_recovery_is_explicit_and_one_shot(self):
+        blocked = main.subprocess.CalledProcessError(
+            3, [str(main.PRIVATE_ROOT / 'check_posture.sh'), '--home'])
+        attempt = Mock(side_effect=[blocked, RuntimeError('Unavailable'), None])
+        self.retry(attempt, ['RECOVER', 'RECOVER', 'HOME'])
+        self.assertEqual([call.kwargs for call in attempt.call_args_list],
+                         [{}, {'recover_j4': True}, {}])
+
+    def test_no_recovery_for_other_errors(self):
+        attempt = Mock(side_effect=RuntimeError('other error'))
+        self.retry(attempt, ['RECOVER', 'q'])
+        attempt.assert_called_once_with()
+
     def test_eof_does_not_retry(self):
         attempt = Mock(side_effect=RuntimeError('Disconnected'))
         self.assertEqual(self.retry(attempt, [EOFError]), 0)

@@ -7,7 +7,7 @@ import unittest
 
 from safetensors.numpy import load_file
 
-from common import ROOT
+from common import ROOT, load_pi05_config
 from contracts import validate_checkpoint,validate_stats
 from ft_reference import load_reference,MODEL_FILES,REFERENCE
 
@@ -17,6 +17,33 @@ class ContractTests(unittest.TestCase):
         path=ROOT/'checkpoints'/name
         if not path.is_dir():self.skipTest('Local checkpoint metadata unavailable')
         return path
+
+    def test_snu_step_selection(self):
+        from main import model_args
+        import sys
+        path = ROOT / 'config.yaml'
+        if not path.is_file():
+            self.skipTest('Local config unavailable')
+        for step in (5000, 10000):
+            cfg = load_pi05_config(path, step)
+            self.assertEqual(Path(cfg['paths']['checkpoint']).name, f'pi05_ft_{step // 1000}k')
+            self.assertIn(f'/checkpoints/{step:06d}/', cfg['hf']['path_in_repo'])
+            cfg['paths']['inference_env'] = sys.prefix
+            self.assertEqual(model_args(cfg, path, 'server')[-2:], ['--ft-step', str(step)])
+
+    def test_snu_normalizers(self):
+        for name in ('pi05_ft_5k', 'pi05_ft_10k'):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                source = self.model(name)
+                report = validate_checkpoint(source)
+                self.assertEqual(report['statistics_scope'], 'pretraining')
+                self.assertEqual(report['action_space'], 'joint_velocity')
+                for filename in (*MODEL_FILES, 'config.json'):
+                    shutil.copyfile(source / filename, Path(folder) / filename)
+                normalizer = Path(folder) / 'policy_preprocessor_step_3_normalizer_processor.safetensors'
+                normalizer.write_bytes(b'invalid')
+                with self.assertRaisesRegex(ValueError, 'Unexpected SNU'):
+                    validate_checkpoint(Path(folder))
 
     def test_auto_detect_all_downloaded_models(self):
         for name,expected in [('coffee_v2_100000','joint_velocity'),

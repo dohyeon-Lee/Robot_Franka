@@ -27,12 +27,14 @@ class ReplayBuffer:
     """
 
     def __init__(self, device, max_step, correction_steps, present_first=False, capacity=CAPACITY, motion_dim=None,
-                 read=read_rgb, intervention_limits=None):
+                 read=read_rgb, intervention_limits=None, same_step=False):
         self.device, self.read = device, read
         self.max_step = max_step
         self.motion_dim = motion_dim or len(max_step)
-        self.first, self.last = correction_steps
-        self.rows_after = max(HORIZON + self.last, GRIPPER_AHEAD + HORIZON - 1)
+        self.same_step = same_step
+        self.first, self.last = (0, 0) if same_step else correction_steps
+        self.gripper_ahead = 1 if same_step else GRIPPER_AHEAD
+        self.rows_after = max(HORIZON + self.last, self.gripper_ahead + HORIZON - 1)
         self.demonstration = DEMO_STEPS if present_first else 0    # Rows at the start with the human alone
         self.min_transitions = self.demonstration or 1
         self.capacity = capacity
@@ -41,7 +43,9 @@ class ReplayBuffer:
         self.size = 0
         self.intervention_limits = intervention_limits
         self.human_only = intervention_limits is not None
-        self.intervened = np.zeros(capacity, bool)
+        self.arm_moved = np.zeros(capacity, bool)
+        self.gripper_used = np.zeros(capacity, bool)
+        self.masks = np.zeros((capacity, HORIZON), bool)
         self.steps = np.zeros(capacity)               # Step number of each row; a jump is a gap
         self.choices = np.zeros(0, int)               # Rows whose next steps are known
         self.policy_change = None                     # Row in which the policy last changed the gripper
@@ -57,20 +61,31 @@ class ReplayBuffer:
         before = len(self.choices)
         self.store_images([session / "images" / f"{i:06d}.jpg" for i in range(start, start + len(rows))])
         self.store(rows)
+        if self.human_only:
+            self.update_masks(max(0, self.size - len(rows) - self.rows_after))
         self.choices = self.usable_rows()
         added = len(self.choices) - before
         self.total += added
         return added
 
+    def update_masks(self, start):
+        """Cache only newly complete chunks. Match each term to the time used in targets()."""
+        stop = self.size - self.rows_after
+        if start >= stop:
+            return
+        rows = np.arange(start, stop)[:, None]
+        action = rows + 1 + np.arange(HORIZON)
+        later = action[..., None] + np.arange(self.first, self.last + 1)
+        arm = self.arm_moved[later].any(axis=2)
+        arm = np.where(rows < self.demonstration, self.arm_moved[action], arm)
+        self.masks[start:stop] = arm | self.gripper_used[action - 1 + self.gripper_ahead]
+
     def usable_rows(self):
         """Rows that are followed by `rows_after` rows without a gap"""
         gaps = np.concatenate([[0], np.cumsum(np.diff(self.steps[:self.size]) != 1)])
         valid = gaps[self.rows_after:] == gaps[:-self.rows_after]
-        if self.human_only and len(valid):
-            # Observation i predicts actions i+1..i+HORIZON. Later corrections
-            # and gripper lookahead affect labels only, never chunk eligibility.
-            actions = self.intervened[1:len(valid) + HORIZON]
-            valid &= np.lib.stride_tricks.sliding_window_view(actions, HORIZON).any(axis=1)
+        if self.human_only:
+            valid &= self.masks[:len(valid)].any(axis=1)
         return np.flatnonzero(valid)
 
     def store_images(self, paths):
@@ -103,10 +118,11 @@ class ReplayBuffer:
         self.steps[dest] = rows["step"]
         if self.human_only:
             arm = rows["eef_human"] if "eef_human" in rows.dtype.names else rows["human"]
-            self.intervened[dest] = (human_moved(arm, rows["pull"], self.intervention_limits)
-                                     | (rows["changed_by"] == HUMAN))
-        for index, row in enumerate(rows, self.size):
-            self.correct_gripper(index, row)
+            self.arm_moved[dest] = human_moved(arm, 0, self.intervention_limits)
+            self.gripper_used[dest] = (rows["pull"] > 0) | (rows["changed_by"] == HUMAN)
+        if not self.same_step:
+            for index, row in enumerate(rows, self.size):
+                self.correct_gripper(index, row)
         self.size += len(rows)
 
     def correct_gripper(self, index, row):
@@ -123,7 +139,7 @@ class ReplayBuffer:
     def drop_oldest(self, count):
         for column in (self.images, *self.columns.values()):
             column[:self.size - count] = column[count:self.size].clone()
-        for column in (self.steps, self.intervened):
+        for column in (self.steps, self.arm_moved, self.gripper_used, self.masks):
             column[:self.size - count] = column[count:self.size].copy()
         self.size -= count
         self.demonstration = max(0, self.demonstration - count)
@@ -140,8 +156,7 @@ class ReplayBuffer:
         row = torch.as_tensor(indices, device=self.device)
         batch = {"wanted": self.targets(row), "rgb": self.images[row], "state": self.columns["state"][row]}
         if self.human_only:
-            actions = indices[:, None] + 1 + np.arange(HORIZON)
-            batch["human_mask"] = torch.as_tensor(self.intervened[actions], device=self.device)
+            batch["human_mask"] = torch.as_tensor(self.masks[indices], device=self.device)
         return batch
 
     def targets(self, row):
@@ -151,8 +166,12 @@ class ReplayBuffer:
         human motion of the `correction_steps` after it belongs to it. Masking does not change the target formula.
         """
         action, intended = row[:, None] + 1 + torch.arange(HORIZON, device=self.device), self.columns["intended"]
+        if self.same_step:
+            # The applied residual column already excludes exploration noise.
+            motion = self.columns["human"][action] + self.columns["residual"][action]
+            return torch.cat([motion[..., :self.motion_dim], intended[action, -1:]], dim=-1)
         later = action[..., None] + torch.arange(self.first, self.last + 1, device=self.device)
         motion = self.columns["residual"][action] + self.columns["human"][later].mean(2)
         alone = row < self.demonstration
         motion = torch.where(alone[:, None, None], intended[action, :-1], motion)
-        return torch.cat([motion[..., :self.motion_dim], intended[action - 1 + GRIPPER_AHEAD, -1:]], dim=-1)
+        return torch.cat([motion[..., :self.motion_dim], intended[action - 1 + self.gripper_ahead, -1:]], dim=-1)

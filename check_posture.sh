@@ -2,7 +2,7 @@
 set -eu
 case "${1-}" in
     '') option='' ;;
-    --home) option=--home ;;
+    --home|--recover-j4) option=$1 ;;
     *) exit 2 ;;
 esac
 "$(dirname "$0")/install.sh" --check >&2

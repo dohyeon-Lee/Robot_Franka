@@ -54,6 +54,16 @@ def load_config(path, *, defaults=None):
     return cfg
 
 
+def load_pi05_config(path, step=None):
+    cfg = load_config(path)
+    if step is not None:
+        name = {5000: 'pi05_ft_5k', 10000: 'pi05_ft_10k'}[step]
+        cfg['paths']['checkpoint'] = str(ROOT / 'checkpoints' / name)
+        cfg['hf'] = hf_settings(ROOT / 'download_checkpoint' / (name + '.yaml'))
+        cfg['_ft_step'] = step
+    return cfg
+
+
 def existing_module(name,path):
     path=Path(path);sys.path.insert(0,str(path.parent))
     spec=importlib.util.spec_from_file_location(name,path)

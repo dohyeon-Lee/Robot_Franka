@@ -16,7 +16,7 @@ import urllib.request
 
 import yaml
 
-from common import SessionCleanupError,ROOT,PRIVATE_ROOT,load_config,replay_backend
+from common import SessionCleanupError,ROOT,PRIVATE_ROOT,load_pi05_config,replay_backend
 
 
 def model_environment():
@@ -30,7 +30,10 @@ def model_args(cfg,path,command):
     python=Path(cfg['paths']['inference_env'])/'bin/python'
     if not python.is_file():raise ValueError('먼저 ./run.sh setup을 실행하세요.')
     worker=cfg['paths'].get('policy_worker',str(ROOT/'src/worker.py'))
-    return [str(python),'-B','-u',str(worker),command,'--config',str(path)]
+    args = [str(python),'-B','-u',str(worker),command,'--config',str(path)]
+    if '_ft_step' in cfg:
+        args.extend(['--ft-step', str(cfg['_ft_step'])])
+    return args
 
 
 def check(cfg):
@@ -133,7 +136,9 @@ def robot_attempt(module, cfg, filter_enabled, bridge_runner, observer_log):
     backend = None
     children = []
     try:
-        backend = OwnedBackend(module.Backend, {'robot':cfg['robot'], 'replay':{'gripper_enabled':True}})
+        backend = OwnedBackend(module.Backend, {
+            'robot': cfg['robot'], 'replay': {'gripper_enabled': True},
+            '_recover_j4': cfg.get('_recover_j4', False)})
         backend.validate_contract()
         if cfg['robot']['home_on_start']:
             backend.move_home(cfg['robot']['home_joints_rad'])
@@ -150,9 +155,10 @@ def robot_attempt(module, cfg, filter_enabled, bridge_runner, observer_log):
 
 
 def retry_sessions(attempt, server, url, log, enabled):
+    recover = False
     while True:
         try:
-            return attempt()
+            return attempt(recover_j4=True) if recover else attempt()
         except SessionCleanupError:
             raise
         except Exception as exc:
@@ -160,6 +166,10 @@ def retry_sessions(attempt, server, url, log, enabled):
                 raise
             with log.open('a') as stream:
                 traceback.print_exc(file=stream)
+            recover = False
+            eligible = (isinstance(exc, subprocess.CalledProcessError)
+                        and exc.returncode == 3 and isinstance(exc.cmd, list)
+                        and exc.cmd == [str(PRIVATE_ROOT / 'check_posture.sh'), '--home'])
             detail = str(exc)
             if 'StatusCode.UNAVAILABLE' in detail or 'failed to connect to all addresses' in detail:
                 detail = 'Polymetis unavailable. Check Franka Desk and the NUC controller log.'
@@ -168,13 +178,24 @@ def retry_sessions(attempt, server, url, log, enabled):
             print(f'Robot session stopped ({type(exc).__name__}): {detail}\nLog: {log}', flush=True)
         # Never retry a command or continue an interrupted rollout.
         print('Model kept loaded. Verify standstill, resolve the fault and check HOME and gripper clearance.',flush=True)
+        if eligible:
+            print('J4 inside lower soft margin. RECOVER = one return to HOME and OPEN gripper. '
+                  'Confirm correct payload, clear path, stationary arm and supported object first.', flush=True)
         while True:
             try:
-                answer = input('HOME = reconnect, run preflight, move HOME and open gripper | q = exit: ').strip()
+                recovery_option = 'RECOVER = J4 recovery | ' if eligible else ''
+                answer = input(recovery_option + 'HOME = recheck, move HOME and OPEN gripper | q = exit: ').strip()
             except EOFError:
                 return
             if answer.lower() == 'q':
                 return
+            if answer == 'RECOVER':
+                if not eligible:
+                    print('RECOVER unavailable for this stop. No command sent. '
+                          'Resolve the reported condition before retrying HOME.', flush=True)
+                    continue
+                recover = True
+                break
             if answer == 'HOME':
                 break
         if server.poll() is not None:
@@ -215,12 +236,13 @@ def rollout(cfg,path,filter_enabled,*,checker=check,bridge_runner=None,allow_ret
                 if time.monotonic()>deadline:raise RuntimeError('정책 서버 준비 시간 초과.')
                 time.sleep(.5)
             first = True
-            def attempt():
+            def attempt(recover_j4=False):
                 nonlocal first
                 if not first:
                     module.ensure_no_ros_controller()
                 first = False
-                robot_attempt(module, cfg, filter_enabled, bridge_runner, observer_log)
+                session_cfg = dict(cfg, _recover_j4=True) if recover_j4 else cfg
+                robot_attempt(module, session_cfg, filter_enabled, bridge_runner, observer_log)
 
             retry_sessions(attempt, child, url, cache/'session_errors.log',
                            allow_retry and cfg['robot']['home_on_start'])
@@ -233,10 +255,11 @@ def main():
     parser.add_argument('command',nargs='?',choices=['setup','download','check','smoke','run'],default='run')
     parser.add_argument('--config',type=Path,default=ROOT/'config.yaml')
     parser.add_argument('--download-config',type=Path,default=ROOT/'download_checkpoint/config.yaml')
+    parser.add_argument('--ft-step', type=int, choices=(5000,10000), help='SNU coffee Pi0.5 FT checkpoint')
     parser.add_argument('--filter',action='store_true',help='초반 2초: velocity 명령 램프 / 절대 관절각 시작 보간')
     args=parser.parse_args();path=args.config.resolve()
     try:
-        cfg=load_config(path);cache=ROOT/'.cache';cache.mkdir(exist_ok=True)
+        cfg=load_pi05_config(path,args.ft_step);cache=ROOT/'.cache';cache.mkdir(exist_ok=True)
         with (cache/'launcher.lock').open('a') as lock:
             try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:raise ValueError('policy_inference가 이미 실행 중입니다.')
@@ -248,11 +271,21 @@ def main():
                     for job in jobs:job.result()
             elif args.command=='download':
                 from setup_runtime import download_checkpoint
-                download_checkpoint(cfg,args.download_config)
+                manifest = args.download_config
+                if args.ft_step:
+                    manifest = ROOT/'download_checkpoint'/(Path(cfg['paths']['checkpoint']).name+'.yaml')
+                download_checkpoint(cfg,manifest)
             elif args.command=='check':check(cfg);print('장치 연결/모터 명령 없음.')
             elif args.command=='smoke':
                 check(cfg);subprocess.run(model_args(cfg,path,'smoke'),env=model_environment(),check=True)
-            else:rollout(cfg,path,args.filter)
+            else:
+                from openpi_client import websocket_client_policy
+                camera = yaml.safe_load((PRIVATE_ROOT/'collect_data/config.yaml').read_text())
+                fps = camera['pipeline']['camera_fps']
+                if fps not in (15,30,60):
+                    raise ValueError('Unsupported HD720 camera FPS')
+                os.environ['FRANKA_ZED_CAPTURE_FPS'] = str(fps)
+                rollout(cfg,path,args.filter)
         return 0
     except KeyboardInterrupt:print('\n추론 실행을 중단했습니다.');return 130
     except Exception as exc:

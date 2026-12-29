@@ -19,7 +19,8 @@ def check_home(config):
         raise ValueError('Preflight is configured for the lab NUC only')
     script = Path(__file__).resolve().parents[2] / 'check_posture.sh'
     target = json.dumps(config['motion']['home_joints_rad'], allow_nan=False)
-    subprocess.run([str(script), '--home'], input=target, text=True, check=True, timeout=25)
+    option = '--recover-j4' if config.get('_recover_j4') else '--home'
+    subprocess.run([str(script), option], input=target, text=True, check=True, timeout=25)
 
 
 class RobotConnection:

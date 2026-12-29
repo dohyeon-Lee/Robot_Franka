@@ -1,5 +1,23 @@
 # Coffee pi05 inference
 
+## SNU coffee FT
+
+Run these commands from `policy_inference`. The step override applies to one invocation.
+
+```bash
+./run.sh check --ft-step 5000
+./run.sh check --ft-step 10000
+```
+
+- Use `download` in place of `check` to fetch the selected checkpoint.
+- Use `smoke` to test GPU inference with a saved observation and no robot connection.
+- Without a step override, the launcher uses the checkpoint in `config.yaml`.
+- Both snapshots predict 15 joint-velocity actions. Set `policy.actions_per_chunk` to 8 to match the trained execution horizon. Keep the original PT normalization files.
+- **Running without a subcommand starts the real robot workflow.** It can move to HOME and open the gripper before the first rollout prompt.
+
+## Workflow
+
+
 기존 LeRobot policy와 DROID 실행 코드를 연결하는 실행기입니다. 기존 파일은 수정하지 않습니다.
 
 ```bash
@@ -11,7 +29,7 @@ cd ~/dohyeon/Robot_Franka/policy_inference
 ./run.sh         # 실제 NUC/HOME/카메라 연결 후 Enter로 rollout 시작
 ```
 
-NUC는 개인용 `~/dohyeon/start_server.sh`를 켜둡니다. 수집/보정/replay/다른 record는 종료합니다.
+NUC는 개인용 `~/franka_nuc/start_server.sh`를 켜둡니다. 수집/보정/replay/다른 record는 종료합니다.
 HOME과 실제 작업 경로를 비워둡니다. 실행 중 Enter로 중단하고, Ctrl+C로 전체 종료합니다.
 지시문은 처음 한 번만 묻습니다. rollout 종료 후 성공 여부에서 Enter는 실패, y는 성공입니다.
 답하면 같은 지시문을 유지하고 자동 HOME 복귀 후 다음 실행 Enter만 기다립니다.

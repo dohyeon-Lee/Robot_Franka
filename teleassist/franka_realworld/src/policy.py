@@ -5,13 +5,15 @@ import time
 import numpy as np
 import torch
 
-from diffusion import EXECUTE, HORIZON, MIN_UPDATES, Denoiser, choose
+from diffusion import EXECUTE, HORIZON, Denoiser, choose
 from experience import filenames
+from joint_norm import CALIBRATION_STEPS, validate_stats
 from wrist_image import WIDTH, HEIGHT
 from observation import motion_scale, action_space, state_size, output_size
 from residual import limit_norm
 from vision import FEATURE_SIZE, ImageEncoder
 
+MIN_UPDATES = 300          # Real robot only. Simulation uses diffusion.MIN_UPDATES.
 NOISE_HOLD_STEPS = (3, 8)     # Friction hides noise that changes direction at every step
 NOISE_DEG_PER_MM = 0.4
 LIVE_FOLDER = Path("/dev/shm")    # In memory: the learner publishes many times per second
@@ -24,7 +26,8 @@ def build_model(device, config=None):
     require just one host-to-device copy.
     """
     encoder = ImageEncoder().to(device, memory_format=torch.channels_last)
-    actor = Denoiser(FEATURE_SIZE + state_size(config), output_size(config)).to(device)
+    actor = Denoiser(FEATURE_SIZE + state_size(config), output_size(config),
+                     clean_limit=8. if action_space(config) == "joint" else 1.).to(device)
     params = [*encoder.parameters(), *actor.parameters()]
     flat = torch.empty(sum(p.numel() for p in params), device=device)
     offset = 0
@@ -53,6 +56,7 @@ class Policy:
         self.encoder, self.actor, self.flat = build_model(device, config)
         self.encoder.requires_grad_(False)
         self.actor.eval().requires_grad_(False)
+        self.norm = None
         self.saved = Path(config["learning"]["folder"]) / filenames(config)[1]
         self.live = live
         self.loaded = None           # File and time of the weights in use
@@ -64,13 +68,18 @@ class Policy:
         """The residual (physical units) and the gripper intent of each of the next EXECUTE steps.
 
         last: the output of the step before, if there was one."""
+        if self.norm is not None:
+            state = (state - self.norm[0]) / self.norm[1]
         feature = self.encoder(torch.from_numpy(rgb).to(self.device)[None])
         observation = torch.cat([feature, torch.from_numpy(state).to(self.device)[None]], -1)
         candidates = self.actor.sample(observation).cpu().numpy()
+        if self.norm is not None:
+            # Convert back to physical deltas before smoothing and checking step limits.
+            candidates = (candidates * self.norm[3] + self.norm[2]) / self.scale
         if not np.isfinite(candidates).all():
             raise FloatingPointError("Non-finite policy output")
         before = np.zeros(len(self.scale) - 1) if last is None else last[:-1] / self.scale[:-1]
-        plan = choose(candidates, before) * self.scale
+        plan = choose(candidates, before, bounded=self.norm is not None) * self.scale
         return plan if self.updates >= MIN_UPDATES else np.zeros_like(plan)
 
     def reload(self):
@@ -86,6 +95,8 @@ class Policy:
         check_settings(weights, self.config)
         if weights["flat"].shape != self.flat.shape:
             raise ValueError("Invalid RGB policy parameter count")
+        if action_space(self.config) == "joint":
+            self.norm = validate_stats(weights.get("joint_norm"))
         self.flat.copy_(weights["flat"])
         self.loaded, self.updates = version, weights["updates"]
         self.published = weights["t"] if path == self.live else None
@@ -100,16 +111,24 @@ def fixed_settings(config):
     extra = {} if action_space(config) == "eef" else {"action_space": action_space(config)}
     if action_space(config) == "joint":
         extra["max_joint_step_deg"] = config["residual"]["max_joint_step_deg"]
+        extra["joint_target"] = "same_step_human_plus_applied_without_noise"
+        extra["joint_target_limit"] = "zscore_execution_only"
+        extra["normalization_steps"] = CALIBRATION_STEPS
+    else:
+        extra.update({key: config["residual"][key] for key in ("max_step_mm", "max_step_deg")})
     if learning.get("human_only"):
-        extra["human_only"] = {"loss": "step_mask", "steering": dict(config["steering"])}
+        extra["human_only"] = {"loss": "correction_mask", "steering": dict(config["steering"])}
     return {**extra, "correction_steps": list(learning["correction_steps"]), "present_first": learning["present_first"],
             "vision": f"resnet34_groupnorm_rgb_{WIDTH}x{HEIGHT}",
-            "head": f"diffusion_{HORIZON}_{EXECUTE}", "state_size": state_size(config),
-            **{name: config["residual"][name] for name in ("max_step_mm", "max_step_deg")}}
+            "head": f"diffusion_{HORIZON}_{EXECUTE}", "state_size": state_size(config)}
 
 
 def check_settings(saved, config):
-    if saved.get("settings") != fixed_settings(config):
+    settings = saved.get("settings")
+    if action_space(config) == "joint" and isinstance(settings, dict):
+        # Older z-score weights also recorded Cartesian execution settings.
+        settings = {k: v for k, v in settings.items() if k not in ("max_step_mm", "max_step_deg")}
+    if settings != fixed_settings(config):
         raise ValueError(f"저장된 학습은 지금과 정답 방식, policy 입력 또는 residual 한도가 다릅니다: {saved.get('settings', '이전 형식')}. "
                          "config.yaml을 되돌리거나 learning.name을 새로 정하세요.")
 
