@@ -15,13 +15,14 @@ import yaml
 
 from delay import PUSH_STEP_MM
 from paths import ROOT, WORKSPACE
+from observation import model_tag
 from probe import STEP_SIZES_MM
 from report import save_report
 
 GPU_PYTHON = WORKSPACE / "envs/teleassist/bin/python"
 
 
-def load_config(path):
+def load_config(path, space=None):
     config = yaml.safe_load(path.read_text())
     residual, steering, learning = config["residual"], config["steering"], config["learning"]
     for name, value in [("control_hz", config["control_hz"]),
@@ -31,10 +32,11 @@ def load_config(path):
                         ("steering.moving_deg", steering["moving_deg"])]:
         if not math.isfinite(value) or value <= 0:
             raise ValueError(f"{name}은 0보다 커야 합니다: {value}")
-    for axis in "xyz":
-        low, high = residual["workspace_m"][axis]
-        if not low < high:
-            raise ValueError(f"residual.workspace_m.{axis}는 [작은 값, 큰 값]이어야 합니다.")
+    if "workspace_m" in residual:
+        for axis in "xyz":
+            low, high = residual["workspace_m"][axis]
+            if not (math.isfinite(low) and math.isfinite(high) and low < high):
+                raise ValueError(f"Invalid residual.workspace_m.{axis} range")
     if config["policy"]["noise_mm"] < 0:
         raise ValueError("policy.noise_mm은 0 이상이어야 합니다.")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", str(learning["name"])):
@@ -44,6 +46,18 @@ def load_config(path):
         raise ValueError("learning.correction_steps는 [작은 step, 큰 step]이어야 합니다 (0~30의 정수).")
     if not isinstance(learning["present_first"], bool):
         raise ValueError("learning.present_first는 true 또는 false여야 합니다.")
+    space = space or config.get("action_space", "eef")
+    if space not in ("eef", "joint", "xyz"):
+        raise ValueError("action_space must be eef, joint or xyz")
+    config["action_space"] = space
+    if space == "joint":
+        bound = residual["max_joint_step_deg"]
+        if not math.isfinite(bound) or bound <= 0:
+            raise ValueError("max_joint_step_deg must be positive")
+        if config["policy"]["noise_mm"] != 0:
+            raise ValueError("Joint mode requires noise_mm: 0")
+    if space != "eef":
+        learning["name"] += "_" + model_tag(config)
     learning["folder"] = str((path.parent / learning["folder"] / str(learning["name"])).resolve())
     config["session_root"] = str((path.parent / config["session_root"]).resolve())
     return config
@@ -176,14 +190,15 @@ def run(config):
 
 def choose_learning(config):
     """Pick a run before creating the session or starting any robot processes."""
-    from experience import ACTOR_FILE, CHECKPOINT_FILE, FILE_NAME
+    from experience import filenames
+    data_file, actor_file, checkpoint_file = filenames(config)
     from ui import learning_dialog
 
     learning = config["learning"]
     base = Path(learning["folder"]).parent
     runs = {}
     # Short sessions can have recorded data before the first optimizer update.
-    for file in Path(config["session_root"]).glob(f"*/{FILE_NAME}"):
+    for file in Path(config["session_root"]).glob(f"*/{data_file}"):
         if file.stat().st_size:
             name = yaml.safe_load((file.parent / "config.yaml").read_text())["learning"]["name"]
             if re.fullmatch(r"[A-Za-z0-9_-]+", name):
@@ -191,8 +206,8 @@ def choose_learning(config):
     for folder in base.glob("*"):
         if not re.fullmatch(r"[A-Za-z0-9_-]+", folder.name) or folder.is_symlink():
             continue
-        actor = (folder / ACTOR_FILE).is_file()
-        trainer = (folder / CHECKPOINT_FILE).is_file()
+        actor = (folder / actor_file).is_file()
+        trainer = (folder / checkpoint_file).is_file()
         if actor and trainer:
             runs[folder.name] = "Checkpoint"
         elif actor or trainer:
@@ -228,10 +243,13 @@ def main():
     parser.add_argument("command", nargs="?", default="run", choices=["run", "probe", "delay", "policy", "learn", "report", "test"],
                         help="run: teleop, probe: residual 반응 측정, delay: 로봇 지연과 사람 반응 시간의 합 측정, policy: 학습된 policy만 실행, learn: 조종하면서 학습, report: 결과 다시 계산, test: 로봇 없이 검사")
     parser.add_argument("session", nargs="?", type=Path, help="report할 세션 폴더 (기본: 최근 세션)")
+    parser.add_argument("--action-space", choices=["eef", "joint", "xyz"])
     args = parser.parse_args()
+    if args.action_space and args.command not in ("learn", "policy"):
+        parser.error("--action-space applies to learn and policy")
     if args.command == "test":
         return run_tests()
-    config = load_config(ROOT / "config.yaml")
+    config = load_config(ROOT / "config.yaml", args.action_space if args.command in ("learn", "policy") else "eef")
     if args.command == "report":
         save_report(args.session or max(Path(config["session_root"]).iterdir()))
         return 0
@@ -242,12 +260,14 @@ def main():
             raise RuntimeError("먼저 ./run.sh setup-cuda를 실행하세요.")
         # Fail before HOME if the policy environment cannot use CUDA.
         subprocess.run([str(GPU_PYTHON), "-B", str(ROOT / "src/check_cuda.py"),
-                        args.command, config["learning"]["folder"]], check=True)
+                        args.command, config["learning"]["folder"], "--action-space", config["action_space"]], check=True)
     config["mode"] = args.command
     if config["mode"] == "probe":
         config["residual"]["max_step_mm"] = max(STEP_SIZES_MM)
     if config["mode"] == "delay":
         config["residual"]["max_step_mm"] = PUSH_STEP_MM
+    if args.command in ("learn", "policy", "probe", "delay") and "workspace_m" not in config["residual"]:
+        print("No TeleAssist XYZ bounds. Residuals can move below the former Z limit. Check clearance.", flush=True)
     run(config)
     return 0
 

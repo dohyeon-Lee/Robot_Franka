@@ -156,9 +156,13 @@ def gripper_changes(step):
 
 def blocked_ratio(step):
     """Steps in which the residual asked to move but was (mostly) not applied: workspace or reach."""
-    asked = np.linalg.norm(step["residual_requested"][:, :3], axis=1) > 1e-6
-    applied = np.linalg.norm(step["residual"][:, :3], axis=1)
-    blocked = asked & (applied < 0.5 * np.linalg.norm(step["residual_requested"][:, :3], axis=1))
+    if "joint_requested" in step:
+        request, actual = step["joint_requested"], step["joint_residual"]
+    else:
+        request, actual = step["residual_requested"][:, :3], step["residual"][:, :3]
+    size = np.linalg.norm(request, axis=1)
+    asked = size > 1e-6
+    blocked = asked & (np.linalg.norm(actual, axis=1) < 0.5 * size)
     return blocked.sum() / max(asked.sum(), 1)
 
 
@@ -179,7 +183,7 @@ def policy_summary(session, step):
         f"policy 누락       step의 {np.mean(~step['residual_received']):.1%}, 영상 끊김 {stale} step, 지연 폐기 {late} step",
         *([f"가중치 나이       중앙값 {np.median(weights_age):.0f}, 99% {np.percentile(weights_age, 99):.0f} ms"]
           if weights_age else []),
-        f"residual 막힘     움직이려 한 step의 {blocked_ratio(step):.1%} (작업 공간·관절 한계)",
+        f"residual 막힘     움직이려 한 step의 {blocked_ratio(step):.1%} (요청의 절반 미만 적용)",
         f"그리퍼 변경       policy {by_policy}번 (사람이 {UNDO_STEPS} step 안에 되돌림 {reverted}번), 사람 {by_human}번",
     ]
 
@@ -278,7 +282,7 @@ def summary(session):
     signals = load_signals(session)
     config = yaml.safe_load((session / "config.yaml").read_text())
     lines = [f"세션              {session.name}",
-             f"설정              {config['control_hz']:g} Hz, residual {config['residual']}"]
+             f"설정              {config['control_hz']:g} Hz, {config.get('action_space', 'eef')}, residual {config['residual']}"]
 
     if len(signals.get("command", {}).get("t", [])) > 1:
         rate = message_rate(signals["command"]["t"])

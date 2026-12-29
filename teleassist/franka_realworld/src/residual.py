@@ -17,13 +17,20 @@ MAX_JOINT_OFFSET = 1.0                  # rad
 REACHED = (0.002, np.radians(1))        # A residual that the arm cannot follow this closely is refused
 
 
+def workspace_bounds(workspace):
+    """Only apply XYZ bounds when explicitly supplied, e.g. in an older session."""
+    if workspace is None:
+        return np.full(3, -np.inf), np.full(3, np.inf)
+    return np.array(workspace, float).T
+
+
 class HandOffset:
     """All residuals are (dx, dy, dz, rotation vector) in the frame of the commanded hand."""
 
     def __init__(self, arm, max_step_m, max_step_rad, workspace):
         self.arm = arm
         self.max_step = (max_step_m, max_step_rad)
-        self.low, self.high = np.array(workspace, float).T
+        self.low, self.high = workspace_bounds(workspace)
         self.reset()
 
     def reset(self):
@@ -42,7 +49,7 @@ class HandOffset:
         if not move.any() and not turn.any():
             return np.zeros(6)
         hand, rotation = self.arm.hand(q_gello)
-        # The residual never leaves the workspace; a human who is outside is not pulled back.
+        # Optional bounds constrain only the residual, never the human.
         low = np.minimum(self.low, hand + self.position)
         high = np.maximum(self.high, hand + self.position)
         moved = np.clip(hand + self.position + rotation @ self.turn @ move, low, high) - hand
@@ -108,3 +115,67 @@ def rotation_vector(matrix):
 def limit_norm(vector, limit):
     norm = np.linalg.norm(vector)
     return vector if norm <= limit else vector * (limit / norm)
+
+
+class TranslationOffset(HandOffset):
+    """The commanded orientation always comes from GELLO, including with exploration."""
+    def step(self, residual, q_gello):
+        return super().step(np.r_[residual[:3], np.zeros(3)], q_gello)
+
+
+class JointOffset:
+    """Add a bounded joint offset to GELLO. FK checks the effect of each joint increment."""
+    def __init__(self, arm, max_step_m, max_step_rad, workspace, max_joint_step):
+        self.arm = arm
+        self.max_step_m, self.max_step_rad = max_step_m, max_step_rad
+        self.max_joint_step = max_joint_step
+        self.low, self.high = workspace_bounds(workspace)
+        self.reset()
+
+    def reset(self):
+        self.delta = np.zeros(7)
+        self.b = np.zeros(7)
+        self.position, self.turn = np.zeros(3), np.eye(3)
+
+    def bounded(self, q, offset):
+        return np.clip(q + offset, np.minimum(self.arm.lower, q), np.maximum(self.arm.upper, q))
+
+    def target(self, q):
+        hand, rot = self.arm.hand(q)
+        pos, matrix = self.arm.hand(self.bounded(q, self.delta))
+        self.position, self.turn = pos - hand, rot.T @ matrix
+        return pos, matrix
+
+    def feasible(self, before, after):
+        pos, rot = self.arm.hand(before)
+        moved, turned = self.arm.hand(after)
+        return (np.all(moved >= np.minimum(pos, self.low) - 1e-12)
+                and np.all(moved <= np.maximum(pos, self.high) + 1e-12)
+                and np.linalg.norm(moved - pos) <= self.max_step_m
+                and np.linalg.norm(rotation_vector(rot.T @ turned)) <= self.max_step_rad)
+
+    def step(self, residual, q):
+        before = self.bounded(q, self.delta)
+        self.delta = before - q
+        change = limit_norm(residual, self.max_joint_step)
+        if not change.any():
+            return np.zeros(7)
+        for _ in range(10):
+            candidate = self.bounded(q, np.clip(self.delta + change, -MAX_JOINT_OFFSET, MAX_JOINT_OFFSET))
+            if self.feasible(before, candidate):
+                self.delta = candidate - q
+                return candidate - before
+            change *= 0.5
+        return np.zeros(7)
+
+    def command(self, q, seconds):
+        before = self.bounded(q, self.b)
+        change = limit_norm(self.bounded(q, self.delta) - before, self.max_joint_step)
+        change *= min(1.0, MAX_JOINT_SPEED * seconds / max(np.abs(change).max(), 1e-12))
+        if change.any() and not self.feasible(before, before + change):
+            # Do not queue a blocked move for a later GELLO pose.
+            self.delta = before - q
+            change.fill(0)
+        sent = before + change
+        self.b = sent - q
+        return sent

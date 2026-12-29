@@ -25,8 +25,8 @@ def normalise_weights(network):
 
 
 class Trainer:
-    def __init__(self, device):
-        self.encoder, self.actor, self.flat = build_model(device)
+    def __init__(self, device, config=None):
+        self.encoder, self.actor, self.flat = build_model(device, config)
         self.optimizer = torch.optim.Adam([
             {"params": self.encoder.parameters(), "lr": ENCODER_LR},
             {"params": self.actor.parameters(), "lr": LEARNING_RATE},
@@ -43,7 +43,8 @@ class Trainer:
         self.optimizer.step()
         normalise_weights(self.actor)
         self.updates += 1
-        return {"imitation_loss": imitation.detach(), "action_size": action[..., :3].detach().norm(dim=-1).mean()}
+        motion = action[..., :-1] if action.shape[-1] == 8 else action[..., :3]
+        return {"imitation_loss": imitation.detach(), "action_size": motion.detach().norm(dim=-1).mean()}
 
     def state_dict(self):
         return {"encoder": self.encoder.state_dict(), "actor": self.actor.state_dict(),

@@ -128,7 +128,7 @@ class ReplayTests(unittest.TestCase):
         from unittest.mock import patch
         from replay import ReplayBuffer
         rows = steps(300, seed=6)
-        with patch("replay.MIN_TRANSITIONS", 100):
+        with patch("replay.DEMO_STEPS", 100):
             buffer = ReplayBuffer("cpu", MAX_STEP, (5, 7), present_first=True, capacity=320)
             buffer.add(rows[:180], Path("."))                 # 72 usable rows with the policy: too few
             original, wanted = self.batch(buffer)
@@ -185,13 +185,47 @@ class LearnerTests(unittest.TestCase):
         (session / "config.yaml").write_text(yaml.safe_dump(config(folder)))
         return module.Learner(config(folder), session, "cpu"), session
 
+    def test_online_starts_on_first_complete_target_and_demo_still_waits(self):
+        from learner import Learner
+        from replay import ReplayBuffer
+        import time
+
+        for present_first in (False, True):
+            learner = Learner.__new__(Learner)
+            learner.buffer = ReplayBuffer("cpu", MAX_STEP, [9, 11], present_first, capacity=1100)
+            rows = steps(1012)
+            learner.last_step = time.monotonic()
+            learner.buffer.add(rows[:12], Path("."))
+            self.assertFalse(learner.ready())
+            learner.buffer.add(rows[12:13], Path("."), 12)
+            self.assertEqual(len(learner.buffer), 1)
+            self.assertEqual(learner.ready(), not present_first)
+            learner.buffer.add(rows[13:], Path("."), 13)
+            self.assertTrue(learner.ready())
+
+    def test_rate_limit_publishes_each_update_without_catching_up(self):
+        from unittest.mock import Mock, call, patch
+        import learner as module
+        learner = Mock()
+        learner.next_update = 0.0
+        learner.ready.return_value = True
+        with patch.object(module.time, "monotonic") as clock:
+            for now, wait in [(1.0, 0.125), (1.1, 0.025), (1.125, 0.125),
+                              (8.0, 0.125), (8.0, 0.125)]:
+                clock.return_value = now
+                self.assertAlmostEqual(module.Learner.train_once(learner, "live"), wait)
+            learner.ready.return_value = False
+            clock.return_value = 9.0
+            module.Learner.train_once(learner, "live")
+        actions = [c for c in learner.method_calls if c[0] != "ready"]
+        self.assertEqual(actions, [call.update(), call.publish("live")] * 3)
+
     def test_learner_starts_at_zero_then_trains_and_continues_from_its_checkpoint(self):
         import torch
         from unittest.mock import patch
         import learner as module
         from policy import Policy
-        with tempfile.TemporaryDirectory() as folder, patch.multiple(
-                module, MIN_TRANSITIONS=50, BATCH_SIZE=2):
+        with tempfile.TemporaryDirectory() as folder, patch.object(module, "BATCH_SIZE", 2):
             learner, session = self.learner_session(folder)
             folder = Path(folder)
             learner.read_new_steps()

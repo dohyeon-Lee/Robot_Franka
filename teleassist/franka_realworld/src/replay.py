@@ -7,7 +7,7 @@ from observation import HUMAN, POLICY
 from wrist_image import rgb_image
 
 CAPACITY = 200_000     # Steps, about 3.7 hours at 15 Hz
-MIN_TRANSITIONS = 1000 # About 70 s of teleop before the first update
+DEMO_STEPS = 1000      # Only for the optional present_first schedule
 GRIPPER_AHEAD = 3      # The gripper target is its state this many steps after the observation
 UNDO_STEPS = 30        # A human who reverts the gripper within 2 s says that the change was wrong
 
@@ -24,12 +24,14 @@ class ReplayBuffer:
     present_first: learn the start of the run, where the human drives alone, as a plain demonstration
     """
 
-    def __init__(self, device, max_step, correction_steps, present_first=False, capacity=CAPACITY):
+    def __init__(self, device, max_step, correction_steps, present_first=False, capacity=CAPACITY, motion_dim=None):
         self.device = device
         self.max_step = max_step
+        self.motion_dim = motion_dim or len(max_step)
         self.first, self.last = correction_steps
         self.rows_after = max(1 + self.last, GRIPPER_AHEAD)
-        self.demonstration = MIN_TRANSITIONS if present_first else 0    # Rows at the start with the human alone
+        self.demonstration = DEMO_STEPS if present_first else 0    # Rows at the start with the human alone
+        self.min_transitions = self.demonstration or 1
         self.capacity = capacity
         self.images = []
         self.columns = None                           # name: tensor with `capacity` rows
@@ -84,7 +86,7 @@ class ReplayBuffer:
             self.policy_change = index
         elif row["changed_by"] == HUMAN:
             if self.policy_change is not None and index - self.policy_change <= UNDO_STEPS:
-                self.columns["intended"][self.policy_change:index, 6] = float(2 * row["closed"] - 1)
+                self.columns["intended"][self.policy_change:index, -1] = float(2 * row["closed"] - 1)
             self.policy_change = None
 
     def drop_oldest(self, count):
@@ -102,7 +104,7 @@ class ReplayBuffer:
         choices = self.choices
         if self.demonstration:    # Only it, until there are as many steps with the policy; then only those
             alone = np.searchsorted(choices, self.demonstration)
-            choices = choices[alone:] if len(choices) - alone >= MIN_TRANSITIONS else choices[:alone]
+            choices = choices[alone:] if len(choices) - alone >= DEMO_STEPS else choices[:alone]
         indices = random.choice(choices, batch_size)
         rgb = np.stack([read_rgb(self.images[i]) for i in indices])
         row = torch.as_tensor(indices, device=self.device)
@@ -120,5 +122,5 @@ class ReplayBuffer:
         later = action[:, None] + torch.arange(self.first, self.last + 1, device=self.device)
         motion = self.columns["residual"][action] + self.columns["human"][later].mean(1)
         alone = row < self.demonstration
-        motion = torch.where(alone[:, None], intended[action, :6], motion)
-        return torch.cat([motion, intended[row + GRIPPER_AHEAD, 6:]], dim=-1)
+        motion = torch.where(alone[:, None], intended[action, :-1], motion)
+        return torch.cat([motion[:, :self.motion_dim], intended[row + GRIPPER_AHEAD, -1:]], dim=-1)

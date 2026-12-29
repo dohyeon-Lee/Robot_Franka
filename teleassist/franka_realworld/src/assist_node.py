@@ -19,23 +19,32 @@ import paths  # noqa: F401
 from joint_transport import joint_qos
 from gripper import Gripper
 from kinematics import FrankaArm
-from observation import (ACTION_FIELDS, ACTION_TOPIC, HUMAN, OBSERVATION_TOPIC, POLICY, largest_step, pack,
-                         unpack)
-from residual import HandOffset, rotation_vector
+from observation import (ACTION_FIELDS, ACTION_TOPIC, FIELDS, HUMAN, JOINT_ACTION, JOINT_FIELDS,
+                         OBSERVATION_TOPIC, POLICY, action_space, largest_step, motion_scale, pack, unpack)
+from residual import HandOffset, JointOffset, TranslationOffset, rotation_vector
 
 GELLO_TOPIC = "/gello/joint_command"          # 7 joints + gripper, from the human
 COMMAND_TOPIC = "/teleassist/joint_command"   # 7 joints + gripper, to the robot
 MAX_STATE_AGE_S = 0.5
 MAX_COMMAND_GAP_S = 0.1                       # After a pause of GELLO the residual does not catch up at once
-NO_ACTION = np.zeros(sum(ACTION_FIELDS.values()))
+
 
 
 class AssistNode(Node):
     def __init__(self, config, joint_profile, log_file):
         super().__init__("teleassist")
         self.arm = FrankaArm()
-        max_step, workspace = largest_step(config), config["residual"]["workspace_m"]
-        self.offset = HandOffset(self.arm, max_step[0], max_step[3], [workspace[axis] for axis in "xyz"])
+        max_step = largest_step(config)
+        workspace = config["residual"].get("workspace_m")
+        space = action_space(config) if config.get("mode", "learn") in ("learn", "policy") else "eef"
+        self.joint_mode = space == "joint"
+        self.action_fields = JOINT_ACTION if self.joint_mode else ACTION_FIELDS
+        bounds = None if workspace is None else [workspace[axis] for axis in "xyz"]
+        args = self.arm, max_step[0], max_step[3], bounds
+        if self.joint_mode:
+            self.offset = JointOffset(*args, motion_scale(config)[0])
+        else:
+            self.offset = (TranslationOffset if space == "xyz" else HandOffset)(*args)
         self.gripper = Gripper()
         self.log_file = log_file
         self.following = False
@@ -46,7 +55,7 @@ class AssistNode(Node):
         self.joints = None            # Latest measured joints + gripper (8)
         self.ee_pose = None           # Latest measured x, y, z, rx, ry, rz
         self.state_time = -np.inf
-        self.action = NO_ACTION       # Latest answer of the policy, used once
+        self.action = np.zeros(sum(self.action_fields.values()))  # Latest answer of the policy, used once
         self.action_received = False
         self.pull = False             # Trigger pulled since the previous control step
         self.changed_by = 0
@@ -83,7 +92,7 @@ class AssistNode(Node):
 
     def on_action(self, msg):
         action = np.array(msg.data)
-        if self.following and action.shape == NO_ACTION.shape and np.isfinite(action).all():
+        if self.following and action.shape == self.action.shape and np.isfinite(action).all():
             self.action, self.action_received = action, True
 
     def on_joints(self, msg):
@@ -103,7 +112,8 @@ class AssistNode(Node):
         # An answer belongs only to the active following session. Otherwise an
         # OFF-time answer can survive until the first timer tick after ON.
         if msg.data != self.following:
-            self.action = NO_ACTION
+            self.action = np.zeros_like(self.action)
+            self.action_received = False
         self.following = msg.data
         if not self.following:
             self.offset.reset()
@@ -113,7 +123,7 @@ class AssistNode(Node):
     # --- Fixed-rate residual ---
 
     def control_step(self):
-        action, self.action = unpack(self.action, ACTION_FIELDS), NO_ACTION    # Use each answer once
+        action, self.action = unpack(self.action, self.action_fields), np.zeros_like(self.action)    # Use each answer once
         received, self.action_received = self.action_received, False
         pull, self.pull = self.pull, False
         changed_by, self.changed_by = self.changed_by, 0
@@ -124,7 +134,25 @@ class AssistNode(Node):
             return
 
         requested = action["residual"] + action["noise"]
-        residual = self.offset.step(requested, self.gello[:7])
+        q = self.gello[:7]
+        if self.joint_mode:
+            before = self.offset.bounded(q, self.offset.delta)
+            pose = self.arm.hand(before)
+            requested_pose = self.arm.hand(before + requested)
+            joint_request = requested
+            joint_residual = self.offset.step(requested, q)
+            desired = self.offset.bounded(q, self.offset.delta)
+            last_q, last_desired = self.previous_joints if self.previous is not None else (q, desired)
+            joint_values = dict(joint_human=q - last_q, joint_total=desired - last_desired,
+                                joint_residual=joint_residual)
+            self.previous_joints = q, desired
+            # Keep Cartesian diagnostics comparable across modes.
+            requested = motion(pose, requested_pose, pose[1])
+            residual = motion(pose, self.arm.hand(desired), pose[1])
+            noise = np.zeros(6)
+        else:
+            residual = self.offset.step(requested, q)
+            noise = action["noise"] * applied_share(residual, requested)
         if self.gripper.policy_step(action["gripper"][0]) and not changed_by:
             changed_by = POLICY
 
@@ -136,15 +164,17 @@ class AssistNode(Node):
             target=np.append(target[0], rotation_vector(target[1])),
             offset=self.offset.position, turn=rotation_vector(self.offset.turn),
             human=motion(previous_hand, gello_hand, previous_target[1]), pull=np.array(float(pull)),
-            residual=residual, noise=action["noise"] * applied_share(residual, requested),
+            residual=residual, noise=noise,
             total=motion(previous_target, target, previous_target[1]),
             closed=np.array(float(self.gripper.closed)), changed_by=np.array(changed_by))
+        if self.joint_mode:
+            values.update(joint_values, joint_requested=joint_request)
         self.log("step", step=np.array(self.step), residual_received=np.array(received),
                  residual_requested=requested, b=self.offset.b, **values)
 
         # The policy answers this with the residual for the next control step.
         self.observation_pub.publish(Float64MultiArray(data=pack(
-            step=self.step, joints=self.joints, **values)))
+            JOINT_FIELDS if self.joint_mode else FIELDS, step=self.step, joints=self.joints, **values)))
         self.step += 1
 
     def log(self, kind, **values):

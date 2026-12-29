@@ -20,7 +20,7 @@ case "${1:-}" in
             echo "먼저 ./run.sh setup-cuda를 실행하세요." >&2
             exit 1
         fi
-        exec "$gpu_env/bin/python" -B -u "$_teleassist_root/src/check_cuda.py"
+        exec "$gpu_env/bin/python" -B -u "$_teleassist_root/src/check_cuda.py" "${@:2}"
         ;;
     test)
         if [[ -x "$gpu_env/bin/python" ]]; then python="$gpu_env/bin/python"; fi

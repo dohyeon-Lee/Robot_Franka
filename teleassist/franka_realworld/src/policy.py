@@ -6,13 +6,12 @@ import numpy as np
 import torch
 from torch import nn
 
-from experience import ACTOR_FILE
+from experience import filenames
 from wrist_image import WIDTH, HEIGHT
-from observation import STATE_SIZE, largest_step
+from observation import motion_scale, action_space, state_size, output_size
 from residual import limit_norm
 from vision import ImageEncoder
 
-ACTION_SIZE = 7               # Translation 3, rotation 3, gripper
 NOISE_HOLD_STEPS = (3, 8)     # Friction hides noise that changes direction at every step
 NOISE_DEG_PER_MM = 0.4
 FEATURE_SIZE = 512
@@ -25,13 +24,13 @@ class Actor(nn.Module):
     Starts at exactly zero.
     """
 
-    def __init__(self, hidden=256):
+    def __init__(self, hidden=256, config=None):
         super().__init__()
         self.layers = nn.Sequential(
-            nn.Linear(FEATURE_SIZE + STATE_SIZE, hidden), nn.LayerNorm(hidden), nn.ReLU(),
+            nn.Linear(FEATURE_SIZE + state_size(config), hidden), nn.LayerNorm(hidden), nn.ReLU(),
             nn.Linear(hidden, hidden), nn.LayerNorm(hidden), nn.ReLU(),
         )
-        self.output = nn.Linear(hidden, ACTION_SIZE)
+        self.output = nn.Linear(hidden, output_size(config))
         nn.init.zeros_(self.output.weight)
         nn.init.zeros_(self.output.bias)
 
@@ -43,14 +42,14 @@ class Actor(nn.Module):
         return torch.tanh(self.raw(feature, state))
 
 
-def build_model(device):
+def build_model(device, config=None):
     """Both processes use identical parameter order and memory layout.
 
     Bind parameters to one storage before Adam is created. Live updates then
     require just one host-to-device copy. BN statistics never change.
     """
     encoder = ImageEncoder().to(device, memory_format=torch.channels_last)
-    actor = Actor().to(device)
+    actor = Actor(config=config).to(device)
     params = [*encoder.parameters(), *actor.parameters()]
     flat = torch.empty(sum(p.numel() for p in params), device=device)
     offset = 0
@@ -75,11 +74,11 @@ class Policy:
         """live: file in which a running learner publishes, if there is one."""
         self.device = device
         self.config = config
-        self.scale = np.append(largest_step(config), 1.0)
-        self.encoder, self.actor, self.flat = build_model(device)
+        self.scale = np.append(motion_scale(config)[:output_size(config)-1], 1.0)
+        self.encoder, self.actor, self.flat = build_model(device, config)
         self.encoder.requires_grad_(False)
         self.actor.eval().requires_grad_(False)
-        self.saved = Path(config["learning"]["folder"]) / ACTOR_FILE
+        self.saved = Path(config["learning"]["folder"]) / filenames(config)[1]
         self.live = live
         self.loaded = None           # File and time of the weights in use
         self.published = None        # When the learner of this session made them
@@ -119,8 +118,11 @@ class Policy:
 def fixed_settings(config):
     """What the actor's input and output mean and what it imitates; stays the same during one learning run."""
     learning = config["learning"]
-    return {"correction_steps": list(learning["correction_steps"]), "present_first": learning["present_first"],
-            "vision": f"resnet18_rgb_{WIDTH}x{HEIGHT}_v1", "state_size": STATE_SIZE,
+    extra = {} if action_space(config) == "eef" else {"action_space": action_space(config)}
+    if action_space(config) == "joint":
+        extra["max_joint_step_deg"] = config["residual"]["max_joint_step_deg"]
+    return {**extra, "correction_steps": list(learning["correction_steps"]), "present_first": learning["present_first"],
+            "vision": f"resnet18_rgb_{WIDTH}x{HEIGHT}_v1", "state_size": state_size(config),
             **{name: config["residual"][name] for name in ("max_step_mm", "max_step_deg")}}
 
 

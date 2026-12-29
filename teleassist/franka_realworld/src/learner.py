@@ -1,8 +1,7 @@
 """Trains next to teleop: reads new steps from the session, writes weights for the policy node.
 
-Asynchronous, after Live Imitation (arXiv 2612.16126) and the same as in sim/train/src/learn.py: while
-new steps keep coming it trains without pause and publishes after every few updates; the policy node
-takes the newest weights at every step. Neither waits for the other.
+Training and inference run independently. Cap optimizer steps by wall time and publish
+each update so the policy can load the latest weights at every control step.
 
 Needs no ROS. Stopping it at any time is safe; the next run continues from the checkpoint.
 """
@@ -16,14 +15,14 @@ import numpy as np
 import torch
 import yaml
 
-from experience import CHECKPOINT_FILE, FILE_NAME, earlier_sessions, read_experience
-from observation import largest_step
-from policy import ACTOR_FILE, check_settings, choose_device, fixed_settings, live_file
-from replay import MIN_TRANSITIONS, ReplayBuffer
+from experience import filenames, earlier_sessions, read_experience
+from observation import motion_scale, output_size
+from policy import check_settings, choose_device, fixed_settings, live_file
+from replay import ReplayBuffer
 from steering import human_moved, steering_limits
 from training import Trainer
 
-UPDATES_PER_PUBLISH = 5
+MAX_UPDATES_PER_S = 8
 IDLE_S = 2.0                  # Without new steps for this long (HOME, waiting), do not overfit the old ones
 BATCH_SIZE = 64
 REPORT_EVERY_S = 2.0
@@ -43,39 +42,53 @@ class Learner:
         self.session = Path(session)
         self.folder = Path(config["learning"]["folder"])
         self.random = np.random.default_rng(seed)
-        self.buffer = ReplayBuffer(device, largest_step(config), config["learning"]["correction_steps"],
-                                   config["learning"]["present_first"])
-        self.trainer = Trainer(device)
+        self.data_file, self.actor_file, self.checkpoint_file = filenames(config)
+        self.buffer = ReplayBuffer(device, motion_scale(config), config["learning"]["correction_steps"],
+                                   config["learning"]["present_first"], motion_dim=output_size(config) - 1)
+        self.trainer = Trainer(device, config)
         self.rows_read = 0
+        self.next_update = 0.0
         self.last_step = -np.inf  # When new steps last arrived
         self.moved = []           # Did the human steer? For the steps since the last report
         self.metrics = {}
         self.restore(device)
 
     def restore(self, device):
-        path = self.folder / CHECKPOINT_FILE
+        path = self.folder / self.checkpoint_file
         if path.is_file():
             checkpoint = torch.load(path, map_location=device, weights_only=True)
             check_settings(checkpoint, self.config)
             self.trainer.load_state_dict(checkpoint["trainer"])
-        for earlier in earlier_sessions(self.session, self.config["learning"]["name"]):
-            rows = read_experience(earlier)
+        for earlier in earlier_sessions(self.session, self.config["learning"]["name"], self.config):
+            rows = read_experience(earlier, config=self.config)
             if len(rows):
                 self.buffer.add(rows, earlier.parent)
 
     def read_new_steps(self):
-        rows = read_experience(self.session / FILE_NAME, self.rows_read)
+        rows = read_experience(self.session / self.data_file, self.rows_read, self.config)
         if len(rows):
             self.buffer.add(rows, self.session, self.rows_read)
             self.rows_read += len(rows)
             self.last_step = time.monotonic()
-            self.moved.extend(human_moved(rows["human"], rows["pull"], steering_limits(self.config)))
+            human = rows["eef_human"] if "eef_human" in rows.dtype.names else rows["human"]
+            self.moved.extend(human_moved(human, rows["pull"], steering_limits(self.config)))
 
     def ready(self):
-        return len(self.buffer) >= MIN_TRANSITIONS and time.monotonic() - self.last_step < IDLE_S
+        return len(self.buffer) >= self.buffer.min_transitions and time.monotonic() - self.last_step < IDLE_S
 
     def update(self):
         self.metrics = self.trainer.update(self.buffer.sample(BATCH_SIZE, self.random))
+
+    def train_once(self, live):
+        """Return seconds to wait. Never catch up with a burst after a pause or slow update."""
+        if not self.ready():
+            return 0.02
+        now = time.monotonic()
+        if now >= self.next_update:
+            self.next_update = now + 1.0 / MAX_UPDATES_PER_S
+            self.update()
+            self.publish(live)
+        return max(0.0, self.next_update - time.monotonic())
 
     # --- Output ---
 
@@ -89,12 +102,14 @@ class Learner:
     def save(self):
         """For the next run."""
         checkpoint = {"trainer": self.trainer.state_dict(), "settings": fixed_settings(self.config)}
-        write_atomically(self.folder / CHECKPOINT_FILE, lambda path: torch.save(checkpoint, path))
-        self.publish(self.folder / ACTOR_FILE)
+        write_atomically(self.folder / self.checkpoint_file, lambda path: torch.save(checkpoint, path))
+        self.publish(self.folder / self.actor_file)
 
     def status(self):
-        if len(self.buffer) < MIN_TRANSITIONS:
-            return f"Collecting data · {len(self.buffer)} / {MIN_TRANSITIONS} steps"
+        if len(self.buffer) < self.buffer.min_transitions:
+            if self.buffer.min_transitions == 1:
+                return f"Collecting data · waiting for {self.buffer.rows_after + 1} consecutive steps"
+            return f"Collecting data · {len(self.buffer)} / {self.buffer.min_transitions} steps"
         return f"{'Training' if self.ready() else 'Paused (no new data)'} · {self.buffer.total} steps · {self.trainer.updates} updates"
 
     def report(self):
@@ -129,14 +144,11 @@ def main():
         try:
             while not stopping:
                 learner.read_new_steps()
-                if learner.ready():
-                    for _ in range(UPDATES_PER_PUBLISH):
-                        if stopping:
-                            break
-                        learner.update()
-                    learner.publish(live)
-                else:
-                    time.sleep(0.02)
+                if stopping:
+                    break
+                wait = learner.train_once(live)
+                if wait > 0 and not stopping:
+                    time.sleep(wait)
                 now = time.monotonic()
                 if now - reported > REPORT_EVERY_S:
                     reported = now

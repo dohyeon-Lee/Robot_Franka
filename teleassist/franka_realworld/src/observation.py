@@ -1,6 +1,6 @@
 """What happens at every control step: one message, and the policy state built from it.
 
-Motions are (dx, dy, dz, rotation vector) in metres and radians, in the hand frame.
+Cartesian motions are in the hand frame. Joint mode also carries seven joint deltas in radians.
 """
 from collections import deque
 
@@ -37,6 +37,8 @@ def pack(fields=FIELDS, **values):
 
 
 def unpack(data, fields=FIELDS):
+    if fields is FIELDS and len(data) == sum(JOINT_FIELDS.values()):
+        fields = JOINT_FIELDS
     parts = np.split(np.array(data), np.cumsum(list(fields.values()))[:-1])
     return dict(zip(fields, parts))
 
@@ -86,3 +88,53 @@ class StateHistory:
                   for position, rotation, opened in self.hands]
         return np.concatenate([(hand - HAND_CENTER) / HAND_RANGE, hand_rotation[:, :2].ravel(),
                                *states, *self.actions]).astype(np.float32)
+
+
+def action_space(config):
+    return (config or {}).get("action_space", "eef")
+
+
+def state_size(config):
+    return 8 + HISTORY * 8 if action_space(config) == "joint" else STATE_SIZE
+
+
+def model_tag(config):
+    """Namespace for datasets and models. Old joint files contain 135-D states."""
+    space = action_space(config)
+    return f"joint_state{state_size(config)}" if space == "joint" else space
+
+
+def motion_scale(config):
+    """Full motion stored in replay, including GELLO rotation in xyz mode."""
+    if action_space(config) == "joint":
+        return np.full(7, np.radians(config["residual"]["max_joint_step_deg"]))
+    return largest_step(config)
+
+
+def output_size(config):
+    return {"joint": 8, "xyz": 4, "eef": 7}[action_space(config)]
+
+
+JOINT_ACTION = {"residual": 7, "gripper": 1, "noise": 7}
+JOINT_FIELDS = {**FIELDS, "joint_human": 7, "joint_residual": 7, "joint_total": 7}
+
+
+class JointHistory:
+    """Current measured joints and opening, then eight target deltas and grip commands, newest first."""
+    def __init__(self, scale):
+        self.scale = scale
+        self.actions = deque(maxlen=HISTORY)
+        self.previous_step = None
+
+    def add(self, observation):
+        step = int(observation["step"][0])
+        q = observation["joints"][:7]
+        opened = 1.0 - observation["joints"][7]
+        grip = 2.0 * observation["closed"] - 1.0
+        delta = observation["joint_total"] / self.scale
+        if self.previous_step is None or step != self.previous_step + 1:
+            delta = np.zeros(7)
+            self.actions.extend([np.append(delta, grip)] * HISTORY)
+        self.previous_step = step
+        self.actions.appendleft(np.append(delta, grip))
+        return np.concatenate([q, [opened], *self.actions]).astype(np.float32)

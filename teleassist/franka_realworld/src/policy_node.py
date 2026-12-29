@@ -18,7 +18,8 @@ import yaml
 
 from experience import ROW, ExperienceWriter
 from kinematics import FrankaArm
-from observation import (ACTION_FIELDS, ACTION_TOPIC, OBSERVATION_TOPIC, STATE_SIZE, StateHistory, largest_step,
+from observation import (ACTION_FIELDS, ACTION_TOPIC, OBSERVATION_TOPIC, StateHistory, largest_step,
+                         JOINT_ACTION, JOINT_FIELDS, FIELDS, JointHistory, action_space, motion_scale, state_size,
                          pack, unpack)
 from policy import ExplorationNoise, Policy, choose_device, live_file
 from wrist_image import HEIGHT, WIDTH, IMAGE_TOPIC, rgb_image
@@ -34,8 +35,13 @@ class PolicyNode(Node):
         self.last_observation = -np.inf
         self.control_hz = config["control_hz"]
         self.max_interval = 1.5 / self.control_hz
-        self.noise = ExplorationNoise(config["policy"]["noise_mm"], self.max_step)
-        self.history = StateHistory(FrankaArm(), self.max_step)
+        self.space = action_space(config)
+        if self.space == "joint":
+            self.noise = None
+            self.history = JointHistory(motion_scale(config))
+        else:
+            self.noise = ExplorationNoise(config["policy"]["noise_mm"], self.max_step)
+            self.history = StateHistory(FrankaArm(), self.max_step)
         self.log_file = log_file
         self.experience = experience    # Only when learning
         self.previous_step = -1
@@ -53,10 +59,14 @@ class PolicyNode(Node):
 
     def on_observation(self, msg):
         start = time.monotonic()
-        observation = unpack(msg.data)
+        fields = JOINT_FIELDS if self.space == "joint" else FIELDS
+        if len(msg.data) != sum(fields.values()):
+            return
+        observation = unpack(msg.data, fields)
         step = int(observation["step"][0])
         if step != self.previous_step + 1 or start - self.last_observation > self.max_interval:
-            self.noise.reset()
+            if self.noise is not None:
+                self.noise.reset()
         self.previous_step = step
         self.last_observation = start
         state = self.history.add(observation)
@@ -71,9 +81,14 @@ class PolicyNode(Node):
         if elapsed >= 1 / self.control_hz or image_age + elapsed > MAX_IMAGE_AGE_S:
             self.log(start, observation, image_age_ms=image_age * 1000, late=True, compute_ms=elapsed * 1000)
             return
-        noise = self.noise.step()
+        residual = output[:-1]
+        noise = self.noise.step() if self.noise is not None else np.zeros(7)
+        if self.space == "xyz":
+            residual = np.r_[residual, np.zeros(3)]
+            noise[3:] = 0
+        fields = JOINT_ACTION if self.space == "joint" else ACTION_FIELDS
         self.action_pub.publish(Float64MultiArray(data=pack(
-            ACTION_FIELDS, residual=output[:6], gripper=output[6], noise=noise)))
+            fields, residual=residual, gripper=output[-1], noise=noise)))
         self.log(start, observation, image_age_ms=image_age * 1000,
                  compute_ms=(time.monotonic() - start) * 1000,
                  updates=self.policy.updates, weights_age_ms=self.policy.weights_age_ms(), output=output.tolist(), noise=noise.tolist())
@@ -81,6 +96,11 @@ class PolicyNode(Node):
         # After the answer, so that writing does not delay the residual.
         if self.experience is not None:
             seen = {name: observation[name] for name in ROW.names if name in observation}
+            if self.space == "joint":
+                seen["eef_human"] = seen["human"]
+                for key in ("human", "residual", "total"):
+                    seen[key] = observation["joint_" + key]
+                seen["noise"] = np.zeros(7)
             self.experience.add(self.jpeg, **seen, state=state)
 
     def log(self, start, observation, **values):
@@ -90,7 +110,7 @@ class PolicyNode(Node):
 
 def measure_compute_ms(policy):
     """The first calls are slow, so run some before teleop and time the last ones."""
-    rgb, state = np.zeros((HEIGHT, WIDTH, 3), np.uint8), np.zeros(STATE_SIZE, np.float32)
+    rgb, state = np.zeros((HEIGHT, WIDTH, 3), np.uint8), np.zeros(state_size(policy.config), np.float32)
     times = []
     for _ in range(30):
         start = time.monotonic()
@@ -116,11 +136,11 @@ def main():
 
     rclpy.init(args=[])
     with (args.session / "policy.jsonl").open("w") as log_file:
-        experience = ExperienceWriter(args.session) if config["mode"] == "learn" else None
+        experience = ExperienceWriter(args.session, config) if config["mode"] == "learn" else None
         node = PolicyNode(config, policy, log_file, experience)
         trained = f"{policy.updates} updates" if policy.updates else "Untrained, zero output"
         noise_mm = config["policy"]["noise_mm"]
-        notice.write_text(f"Policy ({policy.device}, {compute_ms:.0f} ms) · {trained} · "
+        notice.write_text(f"Policy {node.space.upper()} ({policy.device}, {compute_ms:.0f} ms) · {trained} · "
                           + (f"Noise {noise_mm:g} mm, robot moves automatically" if noise_mm else "No noise"))
         try:
             rclpy.spin(node)
