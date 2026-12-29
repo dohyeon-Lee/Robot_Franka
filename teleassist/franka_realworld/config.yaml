@@ -20,7 +20,7 @@ learning:
   name: cup_human9to11_online     # 같은 이름이면 이어서 학습, 새 이름이면 처음부터
   # 정답 = 그 step의 residual + 사람이 그것을 보고 고친 동작. 아래 둘은 한 학습 안에서 고정이라 바꾸면 이름도 바꿈
   correction_steps: [5, 7]   # residual을 적용한 뒤 몇~몇 step의 사람 동작을 고친 것으로 볼지. ./run.sh delay로 측정
-  present_first: false       # true면 처음 1000 step은 그 순간의 동작을 배우고, 새 데이터가 1000 step 모이면 그것만 씀
+  present_first: false       # true면 처음 1000 step은 그 순간의 동작을 배우고, 새 데이터가 1000 step 모이면 그것만 씀. sim에서는 noise_mm: 2와 같이 써야 좋았음
   folder: outputs
 
 session_root: ../../datasets/teleassist   # 실행할 때마다 날짜 폴더 생성
